@@ -2397,6 +2397,48 @@ class VocabAppTester:
 
         self.assert_true(dom_static_counts_ok, f"[{lang_name}] 静态DOM-HTML 默认数字标签 (#count-all={count_all_m.group(1) if count_all_m else 'N/A'}) 与 samples 数据源 100% 精确一致", counts_error_msg)
 
+        if lang_name == '英语':
+            en_empty_default_ok = False
+            en_retirement_error = ''
+            try:
+                import json
+                samples_data = json.loads(samples_m.group(1), strict=False) if samples_m else None
+                fallback_data = json.loads(fallback_m.group(1), strict=False) if fallback_m else None
+                contract = json.loads((PROJECT_ROOT / 'config' / 'quality-contract.json').read_text(encoding='utf-8'))
+                en_profile = contract['languageProfiles']['standalone_en_vocab.html']
+                retired_ids = [f'en_user_{index}' for index in range(1, 21)]
+                word_list_start = content.index('<div id="wordList" class="word-list">')
+                pagination_start = content.index('<div id="paginationBar"', word_list_start)
+                static_word_list = content[word_list_start:pagination_start]
+                retirement_tokens_ok = all(token in content for token in (
+                    'this.RETIRED_BUILT_IN_WORDS = Object.freeze(',
+                    'retireBuiltInWords() {',
+                    "this.words.filter(word => !retiredIdSet.has(String(word && word.id || '')))",
+                    'deletedRecords[id] = { id, word: String(retiredWords[id] || \'\'), deletedAt: retiredAt };',
+                    "this.markPendingCloudChanges(newTombstoneIds, retiredAt, 'user');",
+                    'this.retireBuiltInWords();',
+                    'if (samples.length > 0) this.renderWordList();',
+                ))
+                en_empty_default_ok = (
+                    samples_data == []
+                    and fallback_data == []
+                    and int(count_all_m.group(1)) == 0
+                    and int(count_learning_m.group(1)) == 0
+                    and 'class="word-card"' not in static_word_list
+                    and en_profile.get('builtInWordCount') == 0
+                    and en_profile.get('retiredBuiltInWordIds') == retired_ids
+                    and retirement_tokens_ok
+                )
+                if not en_empty_default_ok:
+                    en_retirement_error = 'samples/fallback/静态卡片/统计/契约或 20 条稳定 ID 退役迁移不完整'
+            except Exception as err:
+                en_retirement_error = f'解析 EN 空词库契约失败: {err}'
+            self.assert_true(
+                en_empty_default_ok,
+                '[英语] 默认数据-内置 20 条起始词已清空且旧缓存/云端使用稳定 ID 墓碑退役',
+                en_retirement_error,
+            )
+
         # ---------------------------------------------------------------------
         # 测试点 42A: 非空浏览器缓存也必须合并新版内置词条，并尊重用户删除记录
         # ---------------------------------------------------------------------
@@ -2917,9 +2959,107 @@ class VocabAppTester:
             driver = webdriver.Chrome(options=options)
             driver.get(Path(filepath).resolve().as_uri())
             WebDriverWait(driver, 20).until(
-                EC.presence_of_element_located((By.CSS_SELECTOR, '.word-card'))
+                EC.presence_of_element_located((By.CSS_SELECTOR, '#wordList .word-card, #wordList .empty-state'))
             )
             time.sleep(0.5)
+
+            if lang_name == '英语':
+                en_initial_empty = driver.execute_script("""
+                    const app = window.app;
+                    return Boolean(app)
+                      && Array.isArray(app.words)
+                      && app.words.length === 0
+                      && Number(document.getElementById('count-all')?.textContent) === 0
+                      && Number(document.getElementById('count-learning')?.textContent) === 0
+                      && Boolean(document.querySelector('#wordList .empty-state'));
+                """)
+                self.assert_true(
+                    en_initial_empty,
+                    '[英语] 浏览器空词库-首次打开显示 0 条与明确空状态且不递归补回样本',
+                    'EN 首次打开仍含内置词、统计不为 0、没有空状态或空样本触发递归渲染',
+                )
+
+                driver.execute_script("""
+                    const app = window.app;
+                    const retiredOne = {id:'en_user_1', word:'actually', reading:'[old]', meaning:'旧内置词一', partOfSpeech:'副词', tags:[], examples:[]};
+                    const retiredTwenty = {id:'en_user_20', word:'get used to', reading:'[old]', meaning:'旧内置词二十', partOfSpeech:'短语动词', tags:[], examples:[]};
+                    const retainedUserWord = {
+                      id:'en_custom_retained', word:'custom retained', reading:'[ˈkʌstəm]',
+                      meaning:'adj. 用户新增且应保留的', krMeaning:'사용자 추가', partOfSpeech:'形容词',
+                      tags:[], mastered:false, rating:0, createdAt:Date.now(), manualSimilarWordIds:[], autoSimilarWordIds:[],
+                      examples:[{jp:'This custom word must remain.', cn:'这个用户词必须保留。'}]
+                    };
+                    localStorage.setItem(app.STORAGE_KEY, JSON.stringify([retiredOne, retainedUserWord, retiredTwenty]));
+                    localStorage.removeItem(app.DELETED_KEY);
+                    localStorage.removeItem(app.PENDING_CLOUD_KEY);
+                """)
+                driver.refresh()
+                WebDriverWait(driver, 20).until(
+                    EC.presence_of_element_located((By.CSS_SELECTOR, '#wordList .word-card'))
+                )
+                time.sleep(0.3)
+                en_retired_cache_result = driver.execute_script("""
+                    const app = window.app;
+                    const retiredIds = Array.from({length:20}, (_, index) => `en_user_${index + 1}`);
+                    const deleted = app.getDeletedRecords();
+                    const pending = app.getPendingCloudChanges();
+                    const stored = JSON.parse(localStorage.getItem(app.STORAGE_KEY) || '[]');
+                    return {
+                      onlyCustomRemains: app.words.length === 1 && app.words[0]?.id === 'en_custom_retained',
+                      storedOnlyCustom: stored.length === 1 && stored[0]?.id === 'en_custom_retained',
+                      allTombstoned: retiredIds.every(id => deleted[id] && deleted[id].id === id),
+                      allPending: retiredIds.every(id => pending[id]),
+                      noRetiredCard: !document.querySelector('#wordList [data-id^="en_user_"]'),
+                    };
+                """)
+                self.assert_true(
+                    bool(
+                        en_retired_cache_result
+                        and en_retired_cache_result.get('onlyCustomRemains')
+                        and en_retired_cache_result.get('storedOnlyCustom')
+                        and en_retired_cache_result.get('allTombstoned')
+                        and en_retired_cache_result.get('allPending')
+                        and en_retired_cache_result.get('noRetiredCard')
+                    ),
+                    '[英语] 浏览器迁移-旧 20 条稳定 ID 被移除并写墓碑，其他用户词完整保留',
+                    f'EN 旧缓存迁移、墓碑或用户词保留不完整：{en_retired_cache_result}',
+                )
+
+                driver.execute_script("""
+                    const app = window.app;
+                    const now = Date.now();
+                    app.words = Array.from({length:60}, (_, index) => {
+                      const number = index + 1;
+                      return {
+                        id:`en_browser_fixture_${number}`,
+                        word:`fx${number}`,
+                        reading:`[fɪks ${number}]`,
+                        pronunciationNote:number % 3 === 0 ? `pronunciation note ${number}` : '',
+                        meaning:`n. browser fixture meaning ${number}`,
+                        krMeaning:`한${number}`,
+                        partOfSpeech:number % 2 === 0 ? '名词' : '短语',
+                        tags:number % 4 === 0 ? ['browser-tag'] : [],
+                        userNote:number % 5 === 0 ? `user note ${number}` : '',
+                        mastered:number % 2 === 0,
+                        rating:number % 6,
+                        createdAt:now - number * 1000,
+                        updatedAt:now - number * 1000,
+                        reviewCount:0,
+                        manualSimilarWordIds:[],
+                        autoSimilarWordIds:[],
+                        examples:[1, 2, 3].map(exampleNumber => ({
+                          jp:`Browser fixture ${number} example ${exampleNumber}.`,
+                          cn:`浏览器测试词 ${number} 的例句 ${exampleNumber}。`
+                        }))
+                      };
+                    });
+                    SafeStorage.setItem(app.STORAGE_KEY, JSON.stringify(app.words));
+                    app.refreshWordFingerprints();
+                    app.currentFilter = 'learning';
+                    app.currentPage = 1;
+                    app.renderWordList();
+                    app.updateStats();
+                """)
 
             required_methods = (
                 'toggleTheme', 'openWordModal', 'showDetailModal', 'switchTab',

@@ -56,7 +56,30 @@
       "appClass": "EnVocabApp",
       "speechLocale": "en-US",
       "ocrLanguages": ["eng", "chi_sim"],
-      "hasKrMeaning": true
+      "hasKrMeaning": true,
+      "builtInWordCount": 0,
+      "retiredBuiltInWordIds": [
+        "en_user_1",
+        "en_user_2",
+        "en_user_3",
+        "en_user_4",
+        "en_user_5",
+        "en_user_6",
+        "en_user_7",
+        "en_user_8",
+        "en_user_9",
+        "en_user_10",
+        "en_user_11",
+        "en_user_12",
+        "en_user_13",
+        "en_user_14",
+        "en_user_15",
+        "en_user_16",
+        "en_user_17",
+        "en_user_18",
+        "en_user_19",
+        "en_user_20"
+      ]
     }
   },
   "allowedLanguageDifferences": [

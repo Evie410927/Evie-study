@@ -13,7 +13,7 @@ SOURCE = ROOT / "standalone_jp_vocab.html"
 TARGET = ROOT / "standalone_en_vocab.html"
 
 
-STARTER_WORDS = [
+RETIRED_STARTER_WORDS = [
     ("actually", "[ˈæktʃuəli]", "adv. 实际上；其实", "실제로 / 사실은", "副词", [
         ("I actually enjoyed the meeting more than I expected.", "其实我比预想中更喜欢这次会议。"),
         ("She looks serious, but she is actually very friendly.", "她看起来很严肃，其实非常友善。"),
@@ -115,6 +115,10 @@ STARTER_WORDS = [
         ("I cannot get used to the noise outside.", "我一直无法习惯外面的噪声。"),
     ]),
 ]
+
+# EN now starts empty. Keep the retired records only to generate the targeted
+# local/cloud tombstone migration for installations that already cached them.
+STARTER_WORDS: list[tuple[object, ...]] = []
 
 
 def build_words() -> list[dict[str, object]]:
@@ -219,6 +223,10 @@ def static_cards(words: list[dict[str, object]]) -> str:
 def main() -> None:
     source = SOURCE.read_text(encoding="utf-8")
     words = build_words()
+    retired_words = {
+        f"en_user_{index}": word
+        for index, (word, *_rest) in enumerate(RETIRED_STARTER_WORDS, 1)
+    }
 
     replacements = (
         ("standalone_jp_vocab.html", "standalone_en_vocab.html"),
@@ -252,9 +260,9 @@ def main() -> None:
     source = source.replace("如：haeng-bok-ha-da（系统自动添加 [ ]）", "如：rɪˈlaɪəbəl（系统自动添加 [ ]）")
     source = source.replace("如：幸福的，快乐的", "如：可靠的，可信赖的")
     source = source.replace("如：행복하다，기쁘다", "如：믿을 만하다，신뢰할 수 있다")
-    source = source.replace("一体 바쁜데 일이 더 생겼다.", words[0]["example"].split("\n")[0])
-    source = source.replace("你到底打算去哪里？", words[0]["exampleTrans"].split("\n")[0])
-    source = source.replace("<div class=\"card-meaning-text\" id=\"cardBackMeaning\">到底；究竟</div>", "<div class=\"card-meaning-text\" id=\"cardBackMeaning\">adv. 实际上；其实</div>")
+    source = source.replace("一体 바쁜데 일이 더 생겼다.", "")
+    source = source.replace("你到底打算去哪里？", "")
+    source = source.replace("<div class=\"card-meaning-text\" id=\"cardBackMeaning\">到底；究竟</div>", "<div class=\"card-meaning-text\" id=\"cardBackMeaning\"></div>")
 
     repair_start = source.index("window.EN_CONTENT_REPAIRS = Object.freeze({")
     repair_end = source.index("function applyEnContentRepairs", repair_start)
@@ -268,6 +276,56 @@ def main() -> None:
     fallback_array_start, fallback_array_end = find_array_end(source, fallback_marker)
     normalize_start = source.index("        function normalizeFallbackReadings", fallback_array_end)
     source = source[:fallback_array_end] + ";\n\n" + source[normalize_start:]
+
+    retired_words_json = json.dumps(retired_words, ensure_ascii=False, separators=(",", ":"))
+    retirement_property_marker = "    this.SIMILAR_RELATION_MIGRATION_KEY = `${this.STORAGE_KEY}_similar_bidirectional_v1`;\n"
+    source = source.replace(
+        retirement_property_marker,
+        retirement_property_marker
+        + f"    this.RETIRED_BUILT_IN_WORDS = Object.freeze({retired_words_json});\n",
+        1,
+    )
+    retirement_method = '''  retireBuiltInWords() {
+    const retiredWords = this.RETIRED_BUILT_IN_WORDS || {};
+    const retiredIds = Object.keys(retiredWords);
+    if (!retiredIds.length) return 0;
+    const retiredIdSet = new Set(retiredIds);
+    const beforeCount = Array.isArray(this.words) ? this.words.length : 0;
+    this.words = Array.isArray(this.words)
+      ? this.words.filter(word => !retiredIdSet.has(String(word && word.id || '')))
+      : [];
+
+    const deletedRecords = this.getDeletedRecords ? this.getDeletedRecords() : {};
+    const retiredAt = Date.now();
+    const newTombstoneIds = [];
+    retiredIds.forEach(id => {
+      if (deletedRecords[id]) return;
+      deletedRecords[id] = { id, word: String(retiredWords[id] || ''), deletedAt: retiredAt };
+      newTombstoneIds.push(id);
+    });
+    if (newTombstoneIds.length > 0) {
+      if (this.saveDeletedRecords) this.saveDeletedRecords(deletedRecords);
+      if (this.markPendingCloudChanges) this.markPendingCloudChanges(newTombstoneIds, retiredAt, 'user');
+    }
+    return beforeCount - this.words.length;
+  }
+
+'''
+    source = source.replace("  loadSampleData(showNotification = true) {\n", retirement_method + "  loadSampleData(showNotification = true) {\n", 1)
+    source = source.replace(
+        "  loadSampleData(showNotification = true) {\n    if (!Array.isArray(this.words)) {\n      this.words = [];\n    }\n    const samples = [];\n",
+        "  loadSampleData(showNotification = true) {\n    if (!Array.isArray(this.words)) {\n      this.words = [];\n    }\n    this.retireBuiltInWords();\n    const samples = [];\n",
+        1,
+    )
+    load_sample_start = source.index("  loadSampleData(showNotification = true) {")
+    load_sample_end = source.index("\n  clearAllData()", load_sample_start)
+    load_sample_source = source[load_sample_start:load_sample_end]
+    load_sample_source = load_sample_source.replace(
+        "    this.renderWordList();\n    this.updateStats();\n    if (showNotification) {\n      this.showToast(`🎉 成功载入 ${count} 个英语精选单词！`);\n    }",
+        "    if (samples.length > 0) this.renderWordList();\n    this.updateStats();\n    if (showNotification) {\n      this.showToast(samples.length > 0 ? `🎉 成功载入 ${count} 个英语精选单词！` : '当前英语词库为空，可新增词条');\n    }",
+        1,
+    )
+    source = source[:load_sample_start] + load_sample_source + source[load_sample_end:]
 
     list_start_marker = '        <div id="wordList" class="word-list">'
     list_start = source.index(list_start_marker) + len(list_start_marker)
