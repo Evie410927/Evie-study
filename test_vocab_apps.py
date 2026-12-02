@@ -601,19 +601,29 @@ class VocabAppTester:
         on_search_input_defined = 'onSearchInput(' in content and 'this.searchQuery = ' in content
         self.assert_true(on_search_input_defined, f"[{lang_name}] 搜索-onSearchInput 响应函数与状态更新", "缺少 onSearchInput 方法或未更新 searchQuery")
 
-        search_defaults_to_all = all(token in content for token in (
-            "if (this.searchQuery) this.activateAllMainFilterForSearch();",
+        search_defaults_to_all_and_restores = all(token in content for token in (
+            "this.searchMainFilterBeforeSearch = null;",
+            "const hadSearchQuery = Boolean(this.searchQuery);",
+            "if (!hadSearchQuery && this.searchQuery) {",
+            "this.searchMainFilterBeforeSearch = this.currentFilter;",
+            "this.activateAllMainFilterForSearch();",
+            "else if (!this.searchQuery && this.searchMainFilterBeforeSearch !== null) {",
+            "this.restoreMainFilterAfterSearch();",
             "activateAllMainFilterForSearch() {",
             "this.currentFilter = 'all';",
             "const filterPills = document.getElementById('filterPills');",
             "filterPills.querySelectorAll('.pill-btn').forEach(pill => pill.classList.remove('active'));",
             "const allFilterButton = filterPills.querySelector('.pill-btn[data-filter=\"all\"]');",
             "if (allFilterButton) allFilterButton.classList.add('active');",
+            "restoreMainFilterAfterSearch() {",
+            "const validFilters = ['all', 'learning', 'mastered'];",
+            "if (this.searchQuery) this.searchMainFilterBeforeSearch = filterType;",
+            "this.onSearchInput('');",
         ))
         self.assert_true(
-            search_defaults_to_all,
-            f"[{lang_name}] 搜索-输入非空关键词自动切换主状态为全部",
-            "搜索仍受学习中/已掌握主状态限制，或全部按钮激活态没有同步",
+            search_defaults_to_all_and_restores,
+            f"[{lang_name}] 搜索-首次输入切换全部且清空恢复来源或最后手动状态",
+            "搜索没有保存来源状态、首次切换全部、清空恢复，或手动 Label 优先逻辑不完整",
         )
 
         precise_search_scope = ('matchWord' in content and 'matchMeaning' in content) and not ('matchExample' in content or 'matchExampleTrans' in content or 'matchExamplesArray' in content)
@@ -2998,11 +3008,13 @@ class VocabAppTester:
             search_all_status_result = driver.execute_script("""
                 const app = window.app;
                 const searchInput = document.getElementById('searchInput');
+                const activeMainFilter = () => document.querySelector('#filterPills .pill-btn.active')?.dataset.filter || '';
                 const originalState = {
                   words: app.words,
                   currentFilter: app.currentFilter,
                   subFilter: app.subFilter,
                   searchQuery: app.searchQuery,
+                  searchMainFilterBeforeSearch: app.searchMainFilterBeforeSearch,
                   selectedPartOfSpeech: new Set(app.selectedPartOfSpeech || []),
                   selectedTags: new Set(app.selectedTags || []),
                   currentPage: app.currentPage,
@@ -3010,48 +3022,111 @@ class VocabAppTester:
                 };
                 try {
                   app.words = [
-                    {id:'search_all_learning', word:'跨状态搜索词', reading:'', meaning:'学习中结果', partOfSpeech:'名词', tags:[], mastered:false, rating:0, examples:[]},
-                    {id:'search_all_mastered', word:'跨状态搜索词', reading:'', meaning:'已掌握结果', partOfSpeech:'名词', tags:[], mastered:true, rating:0, examples:[]},
+                    {id:'search_all_learning', word:'跨状态搜索词', reading:'', meaning:'学习中结果', partOfSpeech:'名词', tags:['保留Tag'], mastered:false, rating:0, examples:[]},
+                    {id:'search_all_mastered', word:'跨状态搜索词', reading:'', meaning:'已掌握结果', partOfSpeech:'名词', tags:['保留Tag'], mastered:true, rating:0, examples:[]},
                   ];
                   app.subFilter = 'all';
-                  app.selectedPartOfSpeech = new Set();
-                  app.selectedTags = new Set();
+                  app.selectedPartOfSpeech = new Set(['名词']);
+                  app.selectedTags = new Set(['保留Tag']);
                   app.searchQuery = '';
+                  app.searchMainFilterBeforeSearch = null;
                   app.setMainFilter('learning');
+                  app.currentPage = 4;
                   if (searchInput) searchInput.value = '跨状态搜索词';
                   app.onSearchInput('跨状态搜索词');
                   const visibleIds = Array.from(document.querySelectorAll('#wordList .word-card')).map(card => card.dataset.id);
-                  const allButton = document.querySelector('#filterPills .pill-btn[data-filter="all"]');
-                  const otherActiveButtons = Array.from(document.querySelectorAll('#filterPills .pill-btn.active')).filter(button => button !== allButton);
                   const switchedToAll = app.currentFilter === 'all'
-                    && allButton?.classList.contains('active') === true
-                    && otherActiveButtons.length === 0;
+                    && activeMainFilter() === 'all'
+                    && app.searchMainFilterBeforeSearch === 'learning'
+                    && app.currentPage === 1;
                   const searchesBothStatuses = visibleIds.includes('search_all_learning')
                     && visibleIds.includes('search_all_mastered')
                     && visibleIds.length === 2;
+                  app.currentPage = 3;
+                  if (searchInput) searchInput.value = '跨状态搜索';
+                  app.onSearchInput('跨状态搜索');
+                  const continuedTypingKeepsOrigin = app.currentFilter === 'all'
+                    && activeMainFilter() === 'all'
+                    && app.searchMainFilterBeforeSearch === 'learning'
+                    && app.currentPage === 1;
+                  const secondaryFiltersPreserved = app.subFilter === 'all'
+                    && app.selectedPartOfSpeech.has('名词')
+                    && app.selectedPartOfSpeech.size === 1
+                    && app.selectedTags.has('保留Tag')
+                    && app.selectedTags.size === 1;
                   app.clearSearch();
+                  const clearRestoresLearning = app.currentFilter === 'learning'
+                    && activeMainFilter() === 'learning'
+                    && app.searchMainFilterBeforeSearch === null
+                    && app.searchQuery === ''
+                    && searchInput?.value === ''
+                    && app.currentPage === 1;
+
+                  app.setMainFilter('mastered');
+                  app.currentPage = 5;
+                  if (searchInput) searchInput.value = '跨状态搜索词';
+                  app.onSearchInput('跨状态搜索词');
+                  const masteredSearchStartsWithAll = app.currentFilter === 'all'
+                    && activeMainFilter() === 'all'
+                    && app.searchMainFilterBeforeSearch === 'mastered';
+                  if (searchInput) searchInput.value = '';
+                  app.onSearchInput('');
+                  const deletingInputRestoresMastered = app.currentFilter === 'mastered'
+                    && activeMainFilter() === 'mastered'
+                    && app.searchMainFilterBeforeSearch === null
+                    && app.currentPage === 1;
+
+                  app.setMainFilter('all');
+                  if (searchInput) searchInput.value = '跨状态搜索词';
+                  app.onSearchInput('跨状态搜索词');
+                  app.clearSearch();
+                  const allOriginRemainsAll = app.currentFilter === 'all'
+                    && activeMainFilter() === 'all'
+                    && app.searchMainFilterBeforeSearch === null;
+
+                  app.setMainFilter('learning');
+                  if (searchInput) searchInput.value = '跨状态搜索词';
+                  app.onSearchInput('跨状态搜索词');
+                  app.setMainFilter('mastered');
+                  app.onSearchInput('跨状态搜索词');
+                  const manualFilterSurvivesContinuedTyping = app.currentFilter === 'mastered'
+                    && activeMainFilter() === 'mastered'
+                    && app.searchMainFilterBeforeSearch === 'mastered';
+                  app.clearSearch();
+                  const manualFilterBecomesRestoreTarget = app.currentFilter === 'mastered'
+                    && activeMainFilter() === 'mastered'
+                    && app.searchMainFilterBeforeSearch === null;
                   return {
                     switchedToAll,
                     searchesBothStatuses,
-                    clearKeepsAll: app.currentFilter === 'all' && app.searchQuery === '' && searchInput?.value === '',
+                    continuedTypingKeepsOrigin,
+                    secondaryFiltersPreserved,
+                    clearRestoresLearning,
+                    masteredSearchStartsWithAll,
+                    deletingInputRestoresMastered,
+                    allOriginRemainsAll,
+                    manualFilterSurvivesContinuedTyping,
+                    manualFilterBecomesRestoreTarget,
                   };
                 } finally {
                   app.words = originalState.words;
                   app.subFilter = originalState.subFilter;
-                  app.searchQuery = originalState.searchQuery;
                   app.selectedPartOfSpeech = originalState.selectedPartOfSpeech;
                   app.selectedTags = originalState.selectedTags;
-                  app.currentPage = originalState.currentPage;
+                  app.searchQuery = '';
+                  app.searchMainFilterBeforeSearch = null;
                   if (searchInput) searchInput.value = originalState.inputValue;
                   app.setMainFilter(originalState.currentFilter);
+                  app.searchQuery = originalState.searchQuery;
+                  app.searchMainFilterBeforeSearch = originalState.searchMainFilterBeforeSearch;
                   app.currentPage = originalState.currentPage;
                   app.renderWordList();
                 }
             """)
             self.assert_true(
                 bool(search_all_status_result and all(search_all_status_result.values())),
-                f"[{lang_name}] 浏览器搜索-非空关键词自动选中全部并跨学习状态搜索",
-                f"搜索未自动切到全部、遗漏另一学习状态或清空后错误恢复旧状态：{search_all_status_result}",
+                f"[{lang_name}] 浏览器搜索-首次覆盖全部、清空恢复来源且手动 Label 优先",
+                f"搜索首次切换、来源恢复、持续输入、次级筛选或手动 Label 优先逻辑异常：{search_all_status_result}",
             )
 
             excel_export_result = driver.execute_async_script("""

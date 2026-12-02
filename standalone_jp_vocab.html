@@ -9595,6 +9595,7 @@ class JpVocabApp {
     this.currentFilter = 'learning';
     this.subFilter = 'all';
     this.searchQuery = '';
+    this.searchMainFilterBeforeSearch = null;
     this.selectedPartOfSpeech = new Set();
     this.selectedTags = new Set();
     this.currentPage = 1;
@@ -11672,9 +11673,16 @@ class JpVocabApp {
     }
   }
 
-    onSearchInput(val) {
-    this.searchQuery = val ? val.trim() : '';
-    if (this.searchQuery) this.activateAllMainFilterForSearch();
+  onSearchInput(val) {
+    const nextSearchQuery = val ? val.trim() : '';
+    const hadSearchQuery = Boolean(this.searchQuery);
+    this.searchQuery = nextSearchQuery;
+    if (!hadSearchQuery && this.searchQuery) {
+      this.searchMainFilterBeforeSearch = this.currentFilter;
+      this.activateAllMainFilterForSearch();
+    } else if (!this.searchQuery && this.searchMainFilterBeforeSearch !== null) {
+      this.restoreMainFilterAfterSearch();
+    }
     const clearBtn = document.getElementById('searchClearBtn');
     if (clearBtn) {
       clearBtn.style.display = this.searchQuery ? 'inline-flex' : 'none';
@@ -11692,14 +11700,27 @@ class JpVocabApp {
     if (allFilterButton) allFilterButton.classList.add('active');
   }
 
-    clearSearch() {
+  restoreMainFilterAfterSearch() {
+    const validFilters = ['all', 'learning', 'mastered'];
+    const restoreFilter = validFilters.includes(this.searchMainFilterBeforeSearch)
+      ? this.searchMainFilterBeforeSearch
+      : this.currentFilter;
+    this.searchMainFilterBeforeSearch = null;
+    this.currentFilter = restoreFilter;
+    const filterPills = document.getElementById('filterPills');
+    if (!filterPills) return;
+    filterPills.querySelectorAll('.pill-btn').forEach(pill => pill.classList.remove('active'));
+    const restoreButton = filterPills.querySelector(`.pill-btn[data-filter="${restoreFilter}"]`);
+    if (restoreButton) restoreButton.classList.add('active');
+  }
+
+  clearSearch() {
     const input = document.getElementById('searchInput');
-    if (input) input.value = '';
-    const clearBtn = document.getElementById('searchClearBtn');
-    if (clearBtn) clearBtn.style.display = 'none';
-    this.searchQuery = '';
-    this.currentPage = 1;
-    this.renderWordList();
+    if (input) {
+      input.value = '';
+      input.focus();
+    }
+    this.onSearchInput('');
   }
 
   switchTab(tabId) {
@@ -14192,6 +14213,7 @@ class JpVocabApp {
       const target = document.querySelector(`.pill-btn[data-filter="${filterType}"]`);
       if (target) target.classList.add('active');
     }
+    if (this.searchQuery) this.searchMainFilterBeforeSearch = filterType;
     this.currentFilter = filterType;
     this.currentPage = 1;
     this.renderWordList();

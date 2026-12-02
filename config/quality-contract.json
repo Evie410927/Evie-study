@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contractVersion": "2026-12-02.6",
+  "contractVersion": "2026-12-02.7",
   "authority": {
     "qualityContract": "config/quality-contract.json",
     "architecture": "docs/architecture.md",
@@ -298,7 +298,10 @@
       "nonEmptyQueryMainFilter": "all",
       "activeButtonSelector": ".pill-btn[data-filter=\"all\"]",
       "preserveSecondaryFilters": true,
-      "clearQueryBehavior": "keep-all-main-filter",
+      "searchOriginCapture": "empty-to-non-empty-transition-only",
+      "continuedTypingBehavior": "preserve-search-origin",
+      "manualMainFilterDuringSearch": "becomes-restore-target-and-remains-active",
+      "clearQueryBehavior": "restore-search-origin-or-last-manual-main-filter",
       "resetPage": 1,
       "mirroredAcrossLanguages": true
     },

@@ -22136,6 +22136,7 @@ class KrVocabApp {
     this.currentFilter = 'learning';
     this.subFilter = 'all';
     this.searchQuery = '';
+    this.searchMainFilterBeforeSearch = null;
     this.selectedPartOfSpeech = new Set();
     this.selectedTags = new Set();
     this.currentPage = 1;
@@ -24218,12 +24219,19 @@ class KrVocabApp {
   }
 
   onSearchInput(val) {
-    this.searchQuery = (val || '').trim().toLowerCase();
-    if (this.searchQuery) this.activateAllMainFilterForSearch();
+    const nextSearchQuery = (val || '').trim().toLowerCase();
+    const hadSearchQuery = Boolean(this.searchQuery);
+    this.searchQuery = nextSearchQuery;
+    if (!hadSearchQuery && this.searchQuery) {
+      this.searchMainFilterBeforeSearch = this.currentFilter;
+      this.activateAllMainFilterForSearch();
+    } else if (!this.searchQuery && this.searchMainFilterBeforeSearch !== null) {
+      this.restoreMainFilterAfterSearch();
+    }
     this.currentPage = 1;
     const searchClearBtn = document.getElementById('searchClearBtn');
     if (searchClearBtn) {
-      searchClearBtn.style.display = val ? 'flex' : 'none';
+      searchClearBtn.style.display = this.searchQuery ? 'flex' : 'none';
     }
     this.renderWordList();
   }
@@ -24237,19 +24245,27 @@ class KrVocabApp {
     if (allFilterButton) allFilterButton.classList.add('active');
   }
 
+  restoreMainFilterAfterSearch() {
+    const validFilters = ['all', 'learning', 'mastered'];
+    const restoreFilter = validFilters.includes(this.searchMainFilterBeforeSearch)
+      ? this.searchMainFilterBeforeSearch
+      : this.currentFilter;
+    this.searchMainFilterBeforeSearch = null;
+    this.currentFilter = restoreFilter;
+    const filterPills = document.getElementById('filterPills');
+    if (!filterPills) return;
+    filterPills.querySelectorAll('.pill-btn').forEach(pill => pill.classList.remove('active'));
+    const restoreButton = filterPills.querySelector(`.pill-btn[data-filter="${restoreFilter}"]`);
+    if (restoreButton) restoreButton.classList.add('active');
+  }
+
   clearSearch() {
     const searchInput = document.getElementById('searchInput');
-    const searchClearBtn = document.getElementById('searchClearBtn');
     if (searchInput) {
       searchInput.value = '';
       searchInput.focus();
     }
-    this.searchQuery = '';
-    this.currentPage = 1;
-    if (searchClearBtn) {
-      searchClearBtn.style.display = 'none';
-    }
-    this.renderWordList();
+    this.onSearchInput('');
   }
 
   switchTab(tabId) {
@@ -26628,6 +26644,7 @@ class KrVocabApp {
       const target = document.querySelector(`.pill-btn[data-filter="${filterType}"]`);
       if (target) target.classList.add('active');
     }
+    if (this.searchQuery) this.searchMainFilterBeforeSearch = filterType;
     this.currentFilter = filterType;
     this.currentPage = 1;
     this.renderWordList();
