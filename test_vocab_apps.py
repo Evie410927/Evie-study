@@ -957,6 +957,8 @@ class VocabAppTester:
             'async handleExampleOcrFiles(fileInput) {',
             'splitExampleOcrMergedLine(value) {',
             'async prepareExampleOcrImage(file) {',
+            'getExampleOcrLayoutLines(result) {',
+            'async refineExampleOcrPairsByLanguage(worker, tesseract, image, result, mixedPairs) {',
             'parseExampleOcrText(rawText) {',
             'fillExampleOcrPairs(pairs) {',
             'this.EXAMPLE_OCR_MAX_FILES = 12;',
@@ -964,11 +966,17 @@ class VocabAppTester:
             f'this.EXAMPLE_OCR_LANGUAGES = {expected_ocr_languages};',
             'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js',
             'worker = await tesseract.createWorker(this.EXAMPLE_OCR_LANGUAGES, 1, {',
-            "tessedit_pageseg_mode: tesseract.PSM?.SINGLE_BLOCK || '6'",
+            "tesseract.PSM?.SINGLE_BLOCK || '6'",
+            "tesseract.PSM?.SINGLE_LINE || '7'",
+            "tesseract.PSM?.RAW_LINE || '13'",
             "user_defined_dpi: '300'",
             "preserve_interword_spaces: '1'",
             'if (!pairs.length && preparedImage !== originalImage) {',
-            'result = await worker.recognize(originalImage);',
+            'result = await worker.recognize(recognizedImage, {}, { text: true, blocks: true });',
+            "worker.reinitialize('chi_sim', 1);",
+            '{ text: true, blocks: true }',
+            'rectangle: this.getExampleOcrLineRectangle',
+            'voteExampleOcrTranslation(originalValue, lineValue, rawValue) {',
             'for (let index = 0; index < validation.files.length; index += 1) {',
             'const row = emptyRows.shift() || this.addExamplePairRow(null, false);',
             'if (!source || !translation || source.value.trim() || translation.value.trim()) return;',
@@ -7521,6 +7529,101 @@ class VocabAppTester:
                 ),
                 f"[{lang_name}] 浏览器例句截图 OCR-小图有界放大、识别参数、原图重试与 Worker 释放",
                 f"低分辨率截图恢复流程失败: {example_ocr_low_resolution_fallback}",
+            )
+
+            example_ocr_single_language_refinement = driver.execute_async_script("""
+                const done = arguments[arguments.length - 1];
+                (async () => {
+                  const app = window.app;
+                  const isKr = app.RESOURCE_LANGUAGE === 'kr';
+                  const sourceOne = isKr
+                    ? '친구한테 계속 얹혀살 수는 없어서 일자리를 알아보기 시작했어.'
+                    : '友達にずっと頼って暮らすわけにはいかないから、仕事を探し始めた。';
+                  const sourceTwo = isKr
+                    ? '내가 너한테 얹혀살겠다는 것도 아닌데 왜 그렇게 걱정해?'
+                    : '君に養ってもらうつもりでもないのに、どうしてそんなに心配するの？';
+                  const correctTransOne = '我不能一直靠朋友接济，所以开始找工作了。';
+                  const correctTransTwo = '我又不是要靠你养着，你干吗那么担心？';
+                  const wrongTransOne = '我不能一直靠朋友接济，所以开始找工人了。';
+                  const mixedPairs = [
+                    {example:sourceOne, trans:wrongTransOne},
+                    {example:sourceTwo, trans:correctTransTwo}
+                  ];
+                  const layoutTexts = [sourceOne, wrongTransOne, sourceTwo, correctTransTwo];
+                  const blocks = [{paragraphs:[{lines:layoutTexts.map((text, index) => ({
+                    text,
+                    bbox:{x0:10, y0:index * 30, x1:610, y1:index * 30 + 24}
+                  }))}]}];
+                  const languageChanges = [];
+                  const parameterModes = [];
+                  const rectangleCalls = [];
+                  let currentLanguage = null;
+                  const worker = {
+                    reinitialize: async language => {
+                      currentLanguage = language;
+                      languageChanges.push(Array.isArray(language) ? [...language] : language);
+                    },
+                    setParameters: async parameters => { parameterModes.push(parameters.tessedit_pageseg_mode); },
+                    recognize: async (image, options = {}) => {
+                      const top = options?.rectangle?.top;
+                      rectangleCalls.push(options?.rectangle || null);
+                      if (currentLanguage === 'chi_sim') {
+                        const passIndex = rectangleCalls.length;
+                        if (passIndex === 1 || passIndex === 3) return {data:{text:correctTransOne, confidence:92}};
+                        if (passIndex === 2) return {data:{text:correctTransTwo, confidence:91}};
+                        return {data:{text:'我双不是要靠你养着，你干吗那么担心？', confidence:84}};
+                      }
+                      return {data:{text:top === 0 ? sourceOne : sourceTwo}};
+                    }
+                  };
+                  try {
+                    const refined = await app.refineExampleOcrPairsByLanguage(
+                      worker,
+                      {PSM:{SINGLE_BLOCK:'6', SINGLE_LINE:'7'}},
+                      new Blob(['image'], {type:'image/png'}),
+                      {data:{blocks}},
+                      mixedPairs
+                    );
+                    const ambiguous = await app.refineExampleOcrPairsByLanguage(
+                      worker,
+                      {PSM:{SINGLE_BLOCK:'6', SINGLE_LINE:'7'}},
+                      new Blob(['image'], {type:'image/png'}),
+                      {data:{blocks:[{paragraphs:[{lines:[
+                        {text:sourceOne, bbox:{x0:0,y0:0,x1:100,y1:20}},
+                        {text:sourceTwo, bbox:{x0:0,y0:30,x1:100,y1:50}}
+                      ]}]}]}},
+                      mixedPairs
+                    );
+                    done({
+                      wrongChineseCorrected: refined.length === 2
+                        && refined[0]?.example === sourceOne
+                        && refined[0]?.trans === correctTransOne
+                        && refined[1]?.example === sourceTwo
+                        && refined[1]?.trans === correctTransTwo,
+                      languageIsolationOrder: languageChanges.length === 2
+                        && languageChanges[0] === 'chi_sim'
+                        && JSON.stringify(languageChanges[1]) === JSON.stringify(app.EXAMPLE_OCR_LANGUAGES),
+                      singleLineRectanglesUsed: rectangleCalls.length === 4
+                        && rectangleCalls.every(rectangle => rectangle && rectangle.width > 600 && rectangle.height > 24),
+                      modesRestored: parameterModes.filter(mode => mode === '7').length === 1
+                        && parameterModes.filter(mode => mode === '13').length === 1
+                        && parameterModes[parameterModes.length - 1] === '6',
+                      ambiguousLayoutSafelySkipped: Array.isArray(ambiguous) && ambiguous.length === 0
+                        && languageChanges.length === 2
+                    });
+                  } catch (error) {
+                    done({error:String(error?.message || error)});
+                  }
+                })();
+            """)
+            self.assert_true(
+                bool(
+                    example_ocr_single_language_refinement
+                    and not example_ocr_single_language_refinement.get("error")
+                    and all(value is True for value in example_ocr_single_language_refinement.values())
+                ),
+                f"[{lang_name}] 浏览器例句截图 OCR-混合模型中文错字经带留白中文单语言行复核修正且歧义布局安全回退",
+                f"单语言逐行精识别未正确修正或回退: {example_ocr_single_language_refinement}",
             )
 
             example_ocr_clipboard = driver.execute_async_script("""

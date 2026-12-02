@@ -25150,6 +25150,176 @@ class KrVocabApp {
     }
   }
 
+  getExampleOcrLayoutLines(result) {
+    const lines = [];
+    const blocks = Array.isArray(result?.data?.blocks) ? result.data.blocks : [];
+    blocks.forEach(block => {
+      const paragraphs = Array.isArray(block?.paragraphs) ? block.paragraphs : [];
+      paragraphs.forEach(paragraph => {
+        const paragraphLines = Array.isArray(paragraph?.lines) ? paragraph.lines : [];
+        paragraphLines.forEach(line => {
+          const text = this.normalizeExampleOcrLine(String(line?.text || '').replace(/\r?\n/g, ' '));
+          const bbox = line?.bbox || {};
+          const x0 = Number(bbox.x0);
+          const y0 = Number(bbox.y0);
+          const x1 = Number(bbox.x1);
+          const y1 = Number(bbox.y1);
+          if (!text || ![x0, y0, x1, y1].every(Number.isFinite) || x1 <= x0 || y1 <= y0) return;
+          const confidence = Number(line?.confidence);
+          lines.push({ text, confidence: Number.isFinite(confidence) ? confidence : null, bbox: { x0, y0, x1, y1 } });
+        });
+      });
+    });
+    return lines;
+  }
+
+  isReliableExampleOcrAlternatingLayout(lines, expectedPairCount) {
+    if (!Array.isArray(lines) || !expectedPairCount || lines.length !== expectedPairCount * 2) return false;
+    return lines.every((line, index) => {
+      if (index % 2 === 0) return this.isExampleOcrSourceLine(line?.text, true);
+      return this.isExampleOcrTranslationLine(line?.text) && !this.isExampleOcrSourceLine(line?.text, true);
+    });
+  }
+
+  getExampleOcrLineRectangle(lines, index, result) {
+    const line = Array.isArray(lines) ? lines[index] : null;
+    const bbox = line?.bbox || {};
+    const x0 = Number(bbox.x0) || 0;
+    const y0 = Number(bbox.y0) || 0;
+    const x1 = Number(bbox.x1) || 0;
+    const y1 = Number(bbox.y1) || 0;
+    const lineHeight = Math.max(1, y1 - y0);
+    const horizontalPadding = Math.max(8, Math.round(lineHeight * 0.45));
+    const verticalPadding = Math.max(4, Math.round(lineHeight * 0.3));
+    const previousBottom = index > 0 ? Number(lines[index - 1]?.bbox?.y1) : NaN;
+    const nextTop = index + 1 < lines.length ? Number(lines[index + 1]?.bbox?.y0) : NaN;
+    const topPadding = Number.isFinite(previousBottom)
+      ? Math.max(0, Math.min(verticalPadding, Math.floor((y0 - previousBottom) / 2)))
+      : verticalPadding;
+    const bottomPadding = Number.isFinite(nextTop)
+      ? Math.max(0, Math.min(verticalPadding, Math.floor((nextTop - y1) / 2)))
+      : verticalPadding;
+    const pageWidth = Number(result?.data?.width);
+    const pageHeight = Number(result?.data?.height);
+    const left = Math.max(0, Math.floor(x0 - horizontalPadding));
+    const top = Math.max(0, Math.floor(y0 - topPadding));
+    const right = Number.isFinite(pageWidth) ? Math.min(pageWidth, Math.ceil(x1 + horizontalPadding)) : Math.ceil(x1 + horizontalPadding);
+    const bottom = Number.isFinite(pageHeight) ? Math.min(pageHeight, Math.ceil(y1 + bottomPadding)) : Math.ceil(y1 + bottomPadding);
+    return {
+      left,
+      top,
+      width: Math.max(1, right - left),
+      height: Math.max(1, bottom - top)
+    };
+  }
+
+  getExampleOcrTextDifferenceRatio(leftValue, rightValue) {
+    const left = this.normalizeExampleOcrLine(leftValue);
+    const right = this.normalizeExampleOcrLine(rightValue);
+    if (left === right) return 0;
+    if (!left.length || !right.length) return 1;
+    let previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+    for (let leftIndex = 1; leftIndex <= left.length; leftIndex += 1) {
+      const current = [leftIndex];
+      for (let rightIndex = 1; rightIndex <= right.length; rightIndex += 1) {
+        const substitution = previous[rightIndex - 1] + (left[leftIndex - 1] === right[rightIndex - 1] ? 0 : 1);
+        current[rightIndex] = Math.min(previous[rightIndex] + 1, current[rightIndex - 1] + 1, substitution);
+      }
+      previous = current;
+    }
+    return previous[right.length] / Math.max(left.length, right.length);
+  }
+
+  isSafeExampleOcrTranslationRefinement(layoutLine, refinedText, refinedConfidence) {
+    const original = this.normalizeExampleOcrLine(layoutLine?.text);
+    const refined = this.normalizeExampleOcrLine(refinedText);
+    if (!this.isExampleOcrTranslationLine(refined) || this.isExampleOcrSourceLine(refined, true)) return false;
+    const lengthRatio = refined.length / Math.max(1, original.length);
+    if (lengthRatio < 0.8 || lengthRatio > 1.2 || this.getExampleOcrTextDifferenceRatio(original, refined) > 0.18) return false;
+    const originalConfidence = typeof layoutLine?.confidence === 'number' ? layoutLine.confidence : NaN;
+    const candidateConfidence = typeof refinedConfidence === 'number' ? refinedConfidence : NaN;
+    return !Number.isFinite(originalConfidence) || !Number.isFinite(candidateConfidence) || candidateConfidence >= originalConfidence - 8;
+  }
+
+  normalizeExampleOcrTranslationText(value) {
+    let text = this.normalizeExampleOcrLine(String(value || '').replace(/\r?\n/g, ' '));
+    let previous = '';
+    while (previous !== text) {
+      previous = text;
+      text = text.replace(/([\u3400-\u4dbf\u4e00-\u9fff，。！？、；：])\s+(?=[\u3400-\u4dbf\u4e00-\u9fff，。！？、；：])/g, '$1');
+    }
+    return text.replace(/\s+([，。！？、；：,.!?])/g, '$1');
+  }
+
+  voteExampleOcrTranslation(originalValue, lineValue, rawValue) {
+    const original = this.normalizeExampleOcrTranslationText(originalValue);
+    const line = this.normalizeExampleOcrTranslationText(lineValue);
+    const raw = this.normalizeExampleOcrTranslationText(rawValue);
+    if (!original || line.length !== original.length || raw.length !== original.length) return original;
+    return Array.from(original).map((character, index) => {
+      if (line[index] === raw[index]) return line[index];
+      if (line[index] === character || raw[index] === character) return character;
+      return character;
+    }).join('');
+  }
+
+  async setExampleOcrWorkerMode(worker, tesseract, mode = 'block') {
+    if (!worker || typeof worker.setParameters !== 'function') return;
+    const pageSegmentationMode = mode === 'raw'
+      ? (tesseract.PSM?.RAW_LINE || '13')
+      : mode === 'line'
+        ? (tesseract.PSM?.SINGLE_LINE || '7')
+        : (tesseract.PSM?.SINGLE_BLOCK || '6');
+    await worker.setParameters({
+      tessedit_pageseg_mode: pageSegmentationMode,
+      user_defined_dpi: '300',
+      preserve_interword_spaces: '1'
+    });
+  }
+
+  async refineExampleOcrPairsByLanguage(worker, tesseract, image, result, mixedPairs) {
+    const pairs = Array.isArray(mixedPairs) ? mixedPairs : [];
+    const lines = this.getExampleOcrLayoutLines(result);
+    if (!pairs.length || typeof worker?.reinitialize !== 'function' || !this.isReliableExampleOcrAlternatingLayout(lines, pairs.length)) {
+      return [];
+    }
+    let workerLanguageChanged = false;
+    try {
+      const refined = pairs.map(pair => ({ example: pair.example, trans: '' }));
+      await worker.reinitialize('chi_sim', 1);
+      workerLanguageChanged = true;
+      await this.setExampleOcrWorkerMode(worker, tesseract, 'line');
+      const lineResults = [];
+      for (let index = 0; index < pairs.length; index += 1) {
+        const layoutIndex = index * 2 + 1;
+        const translationResult = await worker.recognize(image, { rectangle: this.getExampleOcrLineRectangle(lines, layoutIndex, result) });
+        lineResults.push(translationResult?.data || {});
+      }
+      await this.setExampleOcrWorkerMode(worker, tesseract, 'raw');
+      for (let index = 0; index < pairs.length; index += 1) {
+        const layoutIndex = index * 2 + 1;
+        const rawResult = await worker.recognize(image, { rectangle: this.getExampleOcrLineRectangle(lines, layoutIndex, result) });
+        const voted = this.voteExampleOcrTranslation(lines[layoutIndex]?.text, lineResults[index]?.text, rawResult?.data?.text);
+        const refinedConfidence = Math.max(Number(lineResults[index]?.confidence) || 0, Number(rawResult?.data?.confidence) || 0);
+        if (!this.isSafeExampleOcrTranslationRefinement(lines[layoutIndex], voted, refinedConfidence)) return [];
+        refined[index].trans = voted;
+      }
+      return refined;
+    } catch (error) {
+      console.warn('单语言逐行精识别失败，继续使用整图识别结果:', error);
+      return [];
+    } finally {
+      if (workerLanguageChanged) {
+        try {
+          await worker.reinitialize(this.EXAMPLE_OCR_LANGUAGES, 1);
+          await this.setExampleOcrWorkerMode(worker, tesseract, 'block');
+        } catch (error) {
+          console.warn('OCR Worker 恢复混合语言失败:', error);
+        }
+      }
+    }
+  }
+
   fillExampleOcrPairs(pairs) {
     const editor = document.getElementById('examplePairsEditor');
     if (!editor) return 0;
@@ -25218,13 +25388,7 @@ class KrVocabApp {
           this.updateExampleOcrStatus(`${prefix}${progress ? `（${progress}%）` : ''}…`, 'working');
         }
       });
-      if (typeof worker.setParameters === 'function') {
-        await worker.setParameters({
-          tessedit_pageseg_mode: tesseract.PSM?.SINGLE_BLOCK || '6',
-          user_defined_dpi: '300',
-          preserve_interword_spaces: '1'
-        });
-      }
+      await this.setExampleOcrWorkerMode(worker, tesseract, 'block');
       for (let index = 0; index < validation.files.length; index += 1) {
         if (!this.isExampleOcrBatchActive(batchId)) break;
         currentFileIndex = index + 1;
@@ -25232,14 +25396,22 @@ class KrVocabApp {
         try {
           const originalImage = validation.files[index];
           const preparedImage = await this.prepareExampleOcrImage(originalImage);
-          let result = await worker.recognize(preparedImage);
+          let recognizedImage = preparedImage;
+          let result = await worker.recognize(recognizedImage, {}, { text: true, blocks: true });
           if (!this.isExampleOcrBatchActive(batchId)) break;
           let pairs = this.parseExampleOcrText(result?.data?.text || '');
           if (!pairs.length && preparedImage !== originalImage) {
             this.updateExampleOcrStatus(`正在用原图重试第 ${currentFileIndex}/${validation.files.length} 张…`, 'working');
-            result = await worker.recognize(originalImage);
+            recognizedImage = originalImage;
+            result = await worker.recognize(recognizedImage, {}, { text: true, blocks: true });
             if (!this.isExampleOcrBatchActive(batchId)) break;
             pairs = this.parseExampleOcrText(result?.data?.text || '');
+          }
+          if (pairs.length) {
+            this.updateExampleOcrStatus(`正在分别校对第 ${currentFileIndex}/${validation.files.length} 张的外文与中文行…`, 'working');
+            const refinedPairs = await this.refineExampleOcrPairsByLanguage(worker, tesseract, recognizedImage, result, pairs);
+            if (!this.isExampleOcrBatchActive(batchId)) break;
+            if (refinedPairs.length === pairs.length) pairs = refinedPairs;
           }
           const inserted = this.fillExampleOcrPairs(pairs);
           if (inserted > 0) {

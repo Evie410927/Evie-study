@@ -337,11 +337,19 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "contenteditable=\"true\"",
         "splitExampleOcrMergedLine(value)",
         "async prepareExampleOcrImage(file)",
-        "tessedit_pageseg_mode: tesseract.PSM?.SINGLE_BLOCK || '6'",
+        "tesseract.PSM?.SINGLE_BLOCK || '6'",
+        "tesseract.PSM?.SINGLE_LINE || '7'",
+        "tesseract.PSM?.RAW_LINE || '13'",
         "user_defined_dpi: '300'",
         "preserve_interword_spaces: '1'",
         "preparedImage !== originalImage",
-        "worker.recognize(originalImage)",
+        "result = await worker.recognize(recognizedImage, {}, { text: true, blocks: true })",
+        "getExampleOcrLayoutLines(result)",
+        "refineExampleOcrPairsByLanguage(worker, tesseract, image, result, mixedPairs)",
+        "worker.reinitialize('chi_sim', 1)",
+        "{ text: true, blocks: true }",
+        "rectangle: this.getExampleOcrLineRectangle",
+        "voteExampleOcrTranslation(originalValue, lineValue, rawValue)",
     )
     for token in required_ocr_tokens:
         if token not in content:
