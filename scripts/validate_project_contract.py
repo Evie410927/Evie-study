@@ -290,6 +290,51 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         if token not in content:
             fail(errors, f"{relative_path}: 词条编辑首次交互直接保存契约缺少 {token}")
 
+    ocr_contract = contract["uiContracts"]["wordEditorExampleImageOcr"]
+    ocr_button = parser.elements_by_id.get(ocr_contract["buttonId"])
+    ocr_input = parser.elements_by_id.get(ocr_contract["fileInputId"])
+    ocr_status = parser.elements_by_id.get(ocr_contract["statusId"])
+    if ocr_button is None or ocr_button["tag"] != "button":
+        fail(errors, f"{relative_path}: 缺少例句截图 OCR 按钮 #{ocr_contract['buttonId']}")
+    if ocr_input is None or ocr_input["tag"] != "input":
+        fail(errors, f"{relative_path}: 缺少例句截图文件输入 #{ocr_contract['fileInputId']}")
+    else:
+        input_attrs = ocr_input["attrs"]
+        if input_attrs.get("type") != "file" or "multiple" not in input_attrs:
+            fail(errors, f"{relative_path}: 例句截图输入必须是支持多选的 file input")
+        for accepted_type in ocr_contract["acceptedMimeTypes"]:
+            if accepted_type not in input_attrs.get("accept", ""):
+                fail(errors, f"{relative_path}: 例句截图输入缺少格式 {accepted_type}")
+    if ocr_status is None:
+        fail(errors, f"{relative_path}: 缺少例句 OCR 进度节点 #{ocr_contract['statusId']}")
+    expected_ocr_languages = "['kor', 'chi_sim']" if "_kr_" in relative_path else "['jpn', 'chi_sim']"
+    required_ocr_tokens = (
+        f"this.EXAMPLE_OCR_MAX_FILES = {ocr_contract['maximumFilesPerSelection']};",
+        f"this.EXAMPLE_OCR_MAX_FILE_SIZE = {ocr_contract['maximumFileSizeMiB']} * 1024 * 1024;",
+        f"this.EXAMPLE_OCR_LANGUAGES = {expected_ocr_languages};",
+        "https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js",
+        "https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/worker.min.js",
+        "https://cdn.jsdelivr.net/npm/tesseract.js-core@7.0.0",
+        "async handleExampleOcrFiles(fileInput)",
+        "worker = await tesseract.createWorker(this.EXAMPLE_OCR_LANGUAGES, 1, {",
+        "for (let index = 0; index < validation.files.length; index += 1)",
+        "const emptyRows = Array.from(editor.querySelectorAll('.example-pair-row')).filter(row => {",
+        "source.value.trim() || translation.value.trim()",
+        "try { await worker.terminate(); }",
+        "if (this._exampleOcrBusy)",
+    )
+    for token in required_ocr_tokens:
+        if token not in content:
+            fail(errors, f"{relative_path}: 例句截图 OCR 契约缺少实现标记 {token}")
+    ocr_method_match = re.search(r"async handleExampleOcrFiles\(fileInput\)\s*\{(.*?)\n\s*addExamplePairRow\(", content, re.DOTALL)
+    if not ocr_method_match:
+        fail(errors, f"{relative_path}: 无法定位例句截图 OCR 处理方法")
+    else:
+        ocr_method = ocr_method_match.group(1)
+        for forbidden_token in ("saveData(", "SafeStorage.setItem(", "indexedDB.open(", "scheduleCloudSync("):
+            if forbidden_token in ocr_method:
+                fail(errors, f"{relative_path}: OCR 草稿阶段不得调用 {forbidden_token}")
+
     resource_contract = contract["uiContracts"]["resourceLibrary"]
     excel_contract = contract["uiContracts"]["vocabularyExcelExport"]
     excel_import_contract = contract["uiContracts"]["vocabularyExcelImport"]

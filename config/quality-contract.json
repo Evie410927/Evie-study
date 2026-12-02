@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contractVersion": "2026-11-12.2",
+  "contractVersion": "2026-12-02.1",
   "authority": {
     "qualityContract": "config/quality-contract.json",
     "architecture": "docs/architecture.md",
@@ -26,7 +26,8 @@
       "docs/decisions/ADR-019-search-defaults-to-all-statuses.md",
       "docs/decisions/ADR-020-word-copy-control.md",
       "docs/decisions/ADR-021-spaced-active-recall.md",
-      "docs/decisions/ADR-022-word-part-of-speech-multi-select.md"
+      "docs/decisions/ADR-022-word-part-of-speech-multi-select.md",
+      "docs/decisions/ADR-023-example-image-ocr.md"
     ]
   },
   "mirroredApps": [
@@ -230,6 +231,28 @@
       ],
       "indexedDbFallback": "await-queued-transaction-before-success-or-failure",
       "persistenceFailureBehavior": "rollback-in-memory-mutation-and-pending-cloud-state-keep-modal-open-with-draft"
+    },
+    "wordEditorExampleImageOcr": {
+      "buttonId": "exampleImageOcrBtn",
+      "fileInputId": "exampleImageOcrInput",
+      "statusId": "exampleImageOcrStatus",
+      "placement": "example-section-label-right-side",
+      "acceptedMimeTypes": ["image/png", "image/jpeg", "image/webp"],
+      "multipleUpload": true,
+      "maximumFilesPerSelection": 12,
+      "maximumFileSizeMiB": 12,
+      "engine": "tesseract.js-7.0.0-browser-wasm",
+      "engineLoading": "lazy-on-first-use",
+      "krLanguages": ["kor", "chi_sim"],
+      "jpLanguages": ["jpn", "chi_sim"],
+      "processingOrder": "user-file-selection-order-sequential",
+      "workerReuse": "single-worker-per-batch-then-terminate",
+      "draftFillPolicy": "fill-completely-empty-pairs-first-then-append-without-overwriting-non-empty-inputs",
+      "incompletePairPolicy": "reject-incomplete-recognition-without-mutating-that-pair",
+      "storagePolicy": "transient-draft-only-no-word-storage-resource-library-or-cloud-write-before-save",
+      "privacy": "image-bytes-stay-in-browser-worker",
+      "networkRequirement": "first-use-engine-and-language-model-download",
+      "mirroredAcrossLanguages": true
     },
     "searchMainFilter": {
       "inputId": "searchInput",
@@ -449,7 +472,9 @@
     "examples": {
       "generatedEntryMinimum": 3,
       "userMayDeleteAll": true,
-      "detailAndReviewShowAllExisting": true
+      "detailAndReviewShowAllExisting": true,
+      "imageOcrDraftOnly": true,
+      "imageOcrRequiresCompletePairs": true
     },
     "similarWords": {
       "mode": "manual-only",

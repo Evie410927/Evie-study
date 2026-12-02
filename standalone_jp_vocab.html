@@ -3236,6 +3236,49 @@ body::-webkit-scrollbar,
   gap: 7px;
   width: 100%;
 }
+.example-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.example-section-heading .form-label { margin-bottom: 0; }
+.example-image-ocr-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 5px 9px;
+  border: 1px dashed var(--accent-primary);
+  border-radius: 9px;
+  background: rgba(236, 72, 153, 0.08);
+  color: var(--accent-primary);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.example-image-ocr-btn:hover,
+.example-image-ocr-btn:focus-visible {
+  border-style: solid;
+  outline: none;
+  background: rgba(236, 72, 153, 0.14);
+}
+.example-image-ocr-btn:disabled { cursor: wait; opacity: 0.62; }
+.example-image-ocr-input { display: none; }
+.example-image-ocr-status {
+  display: none;
+  min-height: 18px;
+  margin: -1px 0 7px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.example-image-ocr-status:not(:empty) { display: block; }
+.example-image-ocr-status[data-state="success"] { color: #16a34a; }
+.example-image-ocr-status[data-state="error"] { color: #dc2626; }
+.example-image-ocr-status[data-state="working"] { color: var(--accent-secondary); }
 .example-pair-columns,
 .example-pair-row {
   display: grid;
@@ -4222,7 +4265,12 @@ body::-webkit-scrollbar,
           </div>
 
           <div class="form-group">
-            <label class="form-label">例句</label>
+            <div class="example-section-heading">
+              <label class="form-label">例句</label>
+              <button id="exampleImageOcrBtn" type="button" class="example-image-ocr-btn" aria-label="上传截图并识别日中例句" title="上传一张或多张截图，按顺序识别日中例句" onclick="(window.app||window.vocabApp).selectExampleOcrImages()">📷 <span>识别截图</span></button>
+              <input id="exampleImageOcrInput" class="example-image-ocr-input" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" multiple onchange="(window.app||window.vocabApp).handleExampleOcrFiles(this)">
+            </div>
+            <div id="exampleImageOcrStatus" class="example-image-ocr-status" role="status" aria-live="polite"></div>
             <div id="examplePairsEditor" class="example-pairs-editor">
               <div class="example-pair-columns" aria-hidden="true"><span></span><span>日语原句</span><span>中文翻译</span><span></span></div>
               <button id="addExamplePairBtn" type="button" class="add-example-pair-btn" onclick="(window.app||window.vocabApp).addExamplePairRow()">＋ 添加例句</button>
@@ -9522,6 +9570,9 @@ class JpVocabApp {
     this.RESOURCE_LEGACY_LANGUAGE = 'jp';
     this.RESOURCE_STORAGE_BUCKET = 'vocab-resources';
     this.RESOURCE_MAX_FILE_SIZE = 50 * 1024 * 1024;
+    this.EXAMPLE_OCR_MAX_FILES = 12;
+    this.EXAMPLE_OCR_MAX_FILE_SIZE = 12 * 1024 * 1024;
+    this.EXAMPLE_OCR_LANGUAGES = ['jpn', 'chi_sim'];
     this.resourceFiles = [];
     this.excelExportScope = 'all';
     this.excelExportTags = new Set();
@@ -11699,6 +11750,10 @@ class JpVocabApp {
   }
 
   async commitWordModalDraftAndSave(settleFocusedInput = false) {
+    if (this._exampleOcrBusy) {
+      this.showToast('截图仍在识别，请等待完成后再保存');
+      return false;
+    }
     if (this._wordModalSaveInFlight) return false;
     const form = document.getElementById('wordForm');
     const saveButton = document.getElementById('saveWordBtn');
@@ -11775,6 +11830,7 @@ class JpVocabApp {
     }
 
     this.fillExamplePairsEditor(word);
+    this.resetExampleOcrUi();
     this.renderModalTags();
     this.renderModalDraftRating();
     this.renderModalDraftMastered();
@@ -11793,6 +11849,8 @@ class JpVocabApp {
   }
 
   closeWordModal() {
+    this._exampleOcrBatchId = '';
+    this.resetExampleOcrUi();
     if (this._similarWordSortState?.mode === 'modal-draft') this.finishSimilarWordSort(null, true);
     this.closeTagDropdown();
     this.closePartOfSpeechOptions();
@@ -12174,6 +12232,269 @@ class JpVocabApp {
     const rowCount = parsedExamples.length;
     for (let index = 0; index < rowCount; index++) {
       this.addExamplePairRow(parsedExamples[index] || { example: '', trans: '' }, false);
+    }
+  }
+
+  updateExampleOcrStatus(message = '', state = '') {
+    const status = document.getElementById('exampleImageOcrStatus');
+    if (!status) return;
+    status.textContent = String(message || '');
+    if (state) status.dataset.state = state;
+    else status.removeAttribute('data-state');
+  }
+
+  setExampleOcrBusy(isBusy) {
+    this._exampleOcrBusy = Boolean(isBusy);
+    const button = document.getElementById('exampleImageOcrBtn');
+    const saveButton = document.getElementById('saveWordBtn');
+    if (button) {
+      button.disabled = this._exampleOcrBusy;
+      if (this._exampleOcrBusy) button.setAttribute('aria-busy', 'true');
+      else button.removeAttribute('aria-busy');
+    }
+    if (saveButton) saveButton.disabled = this._exampleOcrBusy || Boolean(this._wordModalSaveInFlight);
+  }
+
+  resetExampleOcrUi() {
+    const input = document.getElementById('exampleImageOcrInput');
+    if (input) input.value = '';
+    this.updateExampleOcrStatus();
+    const button = document.getElementById('exampleImageOcrBtn');
+    if (button && !this._exampleOcrBusy) {
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+    }
+  }
+
+  selectExampleOcrImages() {
+    if (this._exampleOcrBusy) return false;
+    const input = document.getElementById('exampleImageOcrInput');
+    if (!input) {
+      this.showToast('未找到截图选择器，请刷新页面后重试');
+      return false;
+    }
+    input.value = '';
+    this.loadExampleOcrLibrary().catch(error => console.warn('OCR 引擎预加载失败，将在选图后重试:', error));
+    input.click();
+    return true;
+  }
+
+  loadExampleOcrLibrary() {
+    if (window.Tesseract && typeof window.Tesseract.createWorker === 'function') return Promise.resolve(window.Tesseract);
+    if (this._exampleOcrLibraryPromise) return this._exampleOcrLibraryPromise;
+    const source = 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js';
+    const pending = new Promise((resolve, reject) => {
+      let settled = false;
+      let script = document.getElementById('exampleOcrTesseractScript');
+      const finish = (error = null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutId);
+        if (!error && window.Tesseract && typeof window.Tesseract.createWorker === 'function') resolve(window.Tesseract);
+        else reject(error || new Error('OCR 引擎加载后不可用'));
+      };
+      const timeoutId = setTimeout(() => finish(new Error('OCR 引擎下载超时，请检查网络后重试')), 45000);
+      if (!script) {
+        script = document.createElement('script');
+        script.id = 'exampleOcrTesseractScript';
+        script.src = source;
+        script.async = true;
+        script.crossOrigin = 'anonymous';
+        document.head.appendChild(script);
+      }
+      script.addEventListener('load', () => finish(), { once: true });
+      script.addEventListener('error', () => {
+        script.remove();
+        finish(new Error('OCR 引擎下载失败，请确认当前网络可以访问 jsDelivr'));
+      }, { once: true });
+    });
+    this._exampleOcrLibraryPromise = pending.catch(error => {
+      this._exampleOcrLibraryPromise = null;
+      throw error;
+    });
+    return this._exampleOcrLibraryPromise;
+  }
+
+  validateExampleOcrFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return { files: [], error: '' };
+    if (files.length > this.EXAMPLE_OCR_MAX_FILES) {
+      return { files: [], error: `一次最多选择 ${this.EXAMPLE_OCR_MAX_FILES} 张截图，请分批上传` };
+    }
+    const acceptedTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
+    const acceptedExtensions = new Set(['png', 'jpg', 'jpeg', 'webp']);
+    for (const file of files) {
+      const extension = String(file?.name || '').toLowerCase().split('.').pop();
+      const type = String(file?.type || '').toLowerCase();
+      if (!acceptedExtensions.has(extension) || (type && !acceptedTypes.has(type))) {
+        return { files: [], error: `${file?.name || '所选文件'} 不是支持的 PNG、JPEG 或 WebP 图片` };
+      }
+      if (Number(file?.size || 0) > this.EXAMPLE_OCR_MAX_FILE_SIZE) {
+        return { files: [], error: `${file.name} 超过 12 MiB，请压缩或裁剪后重试` };
+      }
+    }
+    return { files, error: '' };
+  }
+
+  normalizeExampleOcrLine(value) {
+    return String(value || '').normalize('NFC').replace(/[\t\f\v ]+/g, ' ').trim();
+  }
+
+  isExampleOcrSourceLine(value, strict = false) {
+    const line = String(value || '');
+    if (this.RESOURCE_LANGUAGE === 'kr') return /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/.test(line);
+    const hasKana = /[\u3040-\u30ff\u31f0-\u31ff]/.test(line);
+    return hasKana || (!strict && /[\u3400-\u4dbf\u4e00-\u9fff]/.test(line));
+  }
+
+  isExampleOcrTranslationLine(value) {
+    return /[\u3400-\u4dbf\u4e00-\u9fff]/.test(String(value || ''));
+  }
+
+  parseExampleOcrText(rawText) {
+    const lines = String(rawText || '')
+      .replace(/\r\n?/g, '\n')
+      .split('\n')
+      .map(line => this.normalizeExampleOcrLine(line))
+      .filter(Boolean);
+    if (lines.length < 2) return [];
+
+    const alternating = [];
+    for (let index = 0; index + 1 < lines.length; index += 2) {
+      const example = lines[index];
+      const trans = lines[index + 1];
+      if (this.isExampleOcrSourceLine(example) && this.isExampleOcrTranslationLine(trans)) alternating.push({ example, trans });
+    }
+    const expectedPairCount = Math.floor(lines.length / 2);
+    if (alternating.length && (alternating.length === expectedPairCount || alternating.length >= 2 && alternating.length / expectedPairCount >= 0.66)) {
+      return alternating;
+    }
+
+    const grouped = [];
+    let current = null;
+    lines.forEach(line => {
+      if (this.isExampleOcrSourceLine(line, true)) {
+        if (current?.example && current.trans) grouped.push(current);
+        current = { example: line, trans: '' };
+      } else if (current) {
+        current.trans += line;
+      }
+    });
+    if (current?.example && current.trans) grouped.push(current);
+    return grouped.filter(pair => this.isExampleOcrTranslationLine(pair.trans));
+  }
+
+  fillExampleOcrPairs(pairs) {
+    const editor = document.getElementById('examplePairsEditor');
+    if (!editor) return 0;
+    const completePairs = (Array.isArray(pairs) ? pairs : []).map(pair => ({
+      example: this.normalizeExampleOcrLine(pair?.example),
+      trans: this.normalizeExampleOcrLine(pair?.trans)
+    })).filter(pair => pair.example && pair.trans);
+    const emptyRows = Array.from(editor.querySelectorAll('.example-pair-row')).filter(row => {
+      const source = row.querySelector('.example-source-input');
+      const translation = row.querySelector('.example-translation-input');
+      return source && translation && !source.value.trim() && !translation.value.trim();
+    });
+    let filled = 0;
+    completePairs.forEach(pair => {
+      const row = emptyRows.shift() || this.addExamplePairRow(null, false);
+      const source = row?.querySelector('.example-source-input');
+      const translation = row?.querySelector('.example-translation-input');
+      if (!source || !translation || source.value.trim() || translation.value.trim()) return;
+      source.value = pair.example;
+      translation.value = pair.trans;
+      source.dispatchEvent(new Event('input', { bubbles: true }));
+      translation.dispatchEvent(new Event('input', { bubbles: true }));
+      filled += 1;
+    });
+    this.renumberExamplePairRows();
+    this.resizeAllExamplePairInputs();
+    return filled;
+  }
+
+  isExampleOcrBatchActive(batchId) {
+    const modal = document.getElementById('wordModal');
+    return Boolean(batchId && this._exampleOcrBatchId === batchId && modal?.classList.contains('active'));
+  }
+
+  async handleExampleOcrFiles(fileInput) {
+    if (this._exampleOcrBusy) return false;
+    const validation = this.validateExampleOcrFiles(fileInput?.files);
+    if (fileInput) fileInput.value = '';
+    if (validation.error) {
+      this.updateExampleOcrStatus(validation.error, 'error');
+      this.showToast(validation.error);
+      return false;
+    }
+    if (!validation.files.length) return false;
+
+    const batchId = `ocr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    this._exampleOcrBatchId = batchId;
+    this.setExampleOcrBusy(true);
+    this.updateExampleOcrStatus('正在准备本地 OCR；首次使用需要联网下载引擎与语言模型…', 'working');
+    let worker = null;
+    let currentFileIndex = 0;
+    let insertedPairs = 0;
+    let successFiles = 0;
+    let failedFiles = 0;
+    try {
+      const tesseract = await this.loadExampleOcrLibrary();
+      if (!this.isExampleOcrBatchActive(batchId)) return false;
+      worker = await tesseract.createWorker(this.EXAMPLE_OCR_LANGUAGES, 1, {
+        workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/worker.min.js',
+        corePath: 'https://cdn.jsdelivr.net/npm/tesseract.js-core@7.0.0',
+        logger: message => {
+          if (!this.isExampleOcrBatchActive(batchId)) return;
+          const progress = Number.isFinite(Number(message?.progress)) ? Math.round(Number(message.progress) * 100) : 0;
+          const prefix = currentFileIndex ? `正在识别第 ${currentFileIndex}/${validation.files.length} 张` : '正在加载 OCR 模型';
+          this.updateExampleOcrStatus(`${prefix}${progress ? `（${progress}%）` : ''}…`, 'working');
+        }
+      });
+      for (let index = 0; index < validation.files.length; index += 1) {
+        if (!this.isExampleOcrBatchActive(batchId)) break;
+        currentFileIndex = index + 1;
+        this.updateExampleOcrStatus(`正在识别第 ${currentFileIndex}/${validation.files.length} 张：${validation.files[index].name}`, 'working');
+        try {
+          const result = await worker.recognize(validation.files[index]);
+          if (!this.isExampleOcrBatchActive(batchId)) break;
+          const pairs = this.parseExampleOcrText(result?.data?.text || '');
+          const inserted = this.fillExampleOcrPairs(pairs);
+          if (inserted > 0) {
+            insertedPairs += inserted;
+            successFiles += 1;
+          } else {
+            failedFiles += 1;
+          }
+        } catch (error) {
+          failedFiles += 1;
+          console.warn(`第 ${currentFileIndex} 张截图识别失败:`, error);
+        }
+      }
+      if (!this.isExampleOcrBatchActive(batchId)) return false;
+      if (insertedPairs > 0) {
+        const summary = `已按顺序填入 ${insertedPairs} 组例句（成功 ${successFiles} 张${failedFiles ? `，未识别 ${failedFiles} 张` : ''}），请核对后保存`;
+        this.updateExampleOcrStatus(summary, failedFiles ? 'working' : 'success');
+        this.showToast(`✅ ${summary}`);
+        return true;
+      }
+      const message = '没有识别到完整的“外文原句 + 中文翻译”组合，请裁剪清晰后重试';
+      this.updateExampleOcrStatus(message, 'error');
+      this.showToast(message);
+      return false;
+    } catch (error) {
+      if (this.isExampleOcrBatchActive(batchId)) {
+        const message = error?.message || 'OCR 启动失败，请检查网络后重试';
+        this.updateExampleOcrStatus(message, 'error');
+        this.showToast(message);
+      }
+      return false;
+    } finally {
+      if (worker && typeof worker.terminate === 'function') {
+        try { await worker.terminate(); } catch (error) { console.warn('OCR Worker 释放失败:', error); }
+      }
+      if (this._exampleOcrBatchId === batchId) this._exampleOcrBatchId = '';
+      this.setExampleOcrBusy(false);
     }
   }
 

@@ -939,6 +939,39 @@ class VocabAppTester:
 
         self.assert_true(cards_examples_non_empty, f"[{lang_name}] 数据集-全量卡片 100% 包含例句与翻译断言", "存在未包含例句的硬编码卡片数据")
 
+        expected_ocr_languages = "['kor', 'chi_sim']" if lang_name == "韩语" else "['jpn', 'chi_sim']"
+        example_image_ocr = all(token in content for token in (
+            'id="exampleImageOcrBtn"',
+            'id="exampleImageOcrInput"',
+            'id="exampleImageOcrStatus"',
+            'accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" multiple',
+            'class="example-image-ocr-btn"',
+            'selectExampleOcrImages() {',
+            'async handleExampleOcrFiles(fileInput) {',
+            'parseExampleOcrText(rawText) {',
+            'fillExampleOcrPairs(pairs) {',
+            'this.EXAMPLE_OCR_MAX_FILES = 12;',
+            'this.EXAMPLE_OCR_MAX_FILE_SIZE = 12 * 1024 * 1024;',
+            f'this.EXAMPLE_OCR_LANGUAGES = {expected_ocr_languages};',
+            'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js',
+            'worker = await tesseract.createWorker(this.EXAMPLE_OCR_LANGUAGES, 1, {',
+            'for (let index = 0; index < validation.files.length; index += 1) {',
+            'const row = emptyRows.shift() || this.addExamplePairRow(null, false);',
+            'if (!source || !translation || source.value.trim() || translation.value.trim()) return;',
+            'try { await worker.terminate(); }',
+            "this.showToast('截图仍在识别，请等待完成后再保存');",
+        ))
+        ocr_handler_match = re.search(r'async handleExampleOcrFiles\(fileInput\)\s*\{(.*?)\n\s*addExamplePairRow\(', content, re.DOTALL)
+        ocr_handler_source = ocr_handler_match.group(1) if ocr_handler_match else ''
+        ocr_draft_only = bool(ocr_handler_match) and not any(token in ocr_handler_source for token in (
+            'saveData(', 'SafeStorage.setItem(', 'indexedDB.open(', 'scheduleCloudSync('
+        ))
+        self.assert_true(
+            example_image_ocr and ocr_draft_only,
+            f"[{lang_name}] 例句截图 OCR-多图顺序、本地 Worker、草稿不覆盖与保存隔离完整",
+            "缺少 OCR 上传入口/双语模型/多图顺序/Worker 释放/非覆盖填充，或识别阶段直接写入了持久化与云同步",
+        )
+
         taxonomy_structure = all(token in content for token in (
             'id="addWordPartOfSpeechGroup"',
             'for="inputPartOfSpeech">单词词性 *',
@@ -7292,6 +7325,89 @@ class VocabAppTester:
                 bool(zero_example_save_lifecycle and all(zero_example_save_lifecycle.values())),
                 f"[{lang_name}] 浏览器例句删除-任意行可删除至零条并完整持久化",
                 f"解除最低三条例句限制全流程失败: {zero_example_save_lifecycle}",
+            )
+
+            example_ocr_draft_lifecycle = driver.execute_script("""
+                const app = window.app;
+                const storageBefore = localStorage.getItem(app.STORAGE_KEY);
+                const wordCountBefore = app.words.length;
+                app.openWordModal();
+                const ocrButton = document.getElementById('exampleImageOcrBtn');
+                const ocrInput = document.getElementById('exampleImageOcrInput');
+                const ocrStatus = document.getElementById('exampleImageOcrStatus');
+                const expectedLanguages = app.RESOURCE_LANGUAGE === 'kr' ? ['kor', 'chi_sim'] : ['jpn', 'chi_sim'];
+                const firstText = app.RESOURCE_LANGUAGE === 'kr'
+                  ? `목이 칼칼할 때는 따뜻한 물에 꿀을 타서 마시는 게 직방이야.\n嗓子发干发痒时，喝点加了蜂蜜的温水最管用。\n스트레스가 쌓이면 한 시간쯤 걷는 게 나한테는 직방이더라.\n压力一大，走上一个小时对我来说最有效。\n앱을 다시 설치했더니 오류가 직방으로 해결됐어.\n重新安装应用后，问题一下就解决了。`
+                  : `喉がいがらっぽい時は、温かい蜂蜜湯が一番効く。\n嗓子发干发痒时，温热的蜂蜜水最有效。\nアプリを入れ直したら、エラーがすぐに直った。\n重新安装应用后，错误很快就解决了。`;
+                const secondText = app.RESOURCE_LANGUAGE === 'kr'
+                  ? `이 방법이 통증 완화에 직방이다.\n这个方法缓解疼痛特别有效。`
+                  : `この方法は痛みを和らげるのに効果てきめんだ。\n这个方法缓解疼痛很有效。`;
+                const expectedFirstCount = app.RESOURCE_LANGUAGE === 'kr' ? 3 : 2;
+                const parsedFirst = app.parseExampleOcrText(firstText);
+                const partialRow = app.addExamplePairRow(null, false);
+                partialRow.querySelector('.example-source-input').value = '用户已经输入的原句';
+                partialRow.querySelector('.example-translation-input').value = '';
+                const emptyRow = app.addExamplePairRow(null, false);
+                const firstFilled = app.fillExampleOcrPairs(parsedFirst);
+                const rowsAfterFirst = Array.from(document.querySelectorAll('#examplePairsEditor .example-pair-row'));
+                const partialPreserved = partialRow.querySelector('.example-source-input').value === '用户已经输入的原句'
+                  && partialRow.querySelector('.example-translation-input').value === '';
+                const emptyRowUsedFirst = emptyRow.querySelector('.example-source-input').value === parsedFirst[0]?.example
+                  && emptyRow.querySelector('.example-translation-input').value === parsedFirst[0]?.trans;
+                const firstOrderPreserved = parsedFirst.every((pair, index) => {
+                  const row = rowsAfterFirst[index + 1];
+                  return row?.querySelector('.example-source-input')?.value === pair.example
+                    && row?.querySelector('.example-translation-input')?.value === pair.trans;
+                });
+                const parsedSecond = app.parseExampleOcrText(secondText);
+                const secondFilled = app.fillExampleOcrPairs(parsedSecond);
+                const rowsAfterSecond = Array.from(document.querySelectorAll('#examplePairsEditor .example-pair-row'));
+                const lastRow = rowsAfterSecond[rowsAfterSecond.length - 1];
+                const splitBatchAppended = lastRow?.querySelector('.example-source-input')?.value === parsedSecond[0]?.example
+                  && lastRow?.querySelector('.example-translation-input')?.value === parsedSecond[0]?.trans;
+                const incompleteRejected = app.fillExampleOcrPairs([{example:'只有原句', trans:''}]) === 0
+                  && rowsAfterSecond.length === document.querySelectorAll('#examplePairsEditor .example-pair-row').length;
+                const validFilesAccepted = app.validateExampleOcrFiles([
+                  {name:'01.png', type:'image/png', size:1024},
+                  {name:'02.webp', type:'image/webp', size:2048}
+                ]).files.length === 2;
+                const invalidFileRejected = Boolean(app.validateExampleOcrFiles([
+                  {name:'bad.txt', type:'text/plain', size:12}
+                ]).error);
+                const oversizedFileRejected = Boolean(app.validateExampleOcrFiles([
+                  {name:'large.jpg', type:'image/jpeg', size:app.EXAMPLE_OCR_MAX_FILE_SIZE + 1}
+                ]).error);
+                const tooManyFilesRejected = Boolean(app.validateExampleOcrFiles(
+                  Array.from({length: app.EXAMPLE_OCR_MAX_FILES + 1}, (_, index) => ({name:`${index}.png`, type:'image/png', size:1}))
+                ).error);
+                app.setExampleOcrBusy(true);
+                const busyGuardsSave = ocrButton?.disabled === true && document.getElementById('saveWordBtn')?.disabled === true;
+                app.setExampleOcrBusy(false);
+                const draftOnly = app.words.length === wordCountBefore && localStorage.getItem(app.STORAGE_KEY) === storageBefore;
+                const controlsComplete = Boolean(ocrButton && ocrInput?.multiple && ocrStatus)
+                  && JSON.stringify(app.EXAMPLE_OCR_LANGUAGES) === JSON.stringify(expectedLanguages);
+                app.closeWordModal();
+                return {
+                  controlsComplete,
+                  parserCountCorrect: parsedFirst.length === expectedFirstCount && parsedSecond.length === 1,
+                  firstFilledCorrect: firstFilled === expectedFirstCount,
+                  partialPreserved,
+                  emptyRowUsedFirst,
+                  firstOrderPreserved,
+                  splitBatchAppended: secondFilled === 1 && splitBatchAppended,
+                  incompleteRejected,
+                  validFilesAccepted,
+                  invalidFileRejected,
+                  oversizedFileRejected,
+                  tooManyFilesRejected,
+                  busyGuardsSave,
+                  draftOnly
+                };
+            """)
+            self.assert_true(
+                bool(example_ocr_draft_lifecycle and all(example_ocr_draft_lifecycle.values())),
+                f"[{lang_name}] 浏览器例句截图 OCR-解析顺序、空行优先、非空保护、分批追加与草稿隔离",
+                f"例句截图 OCR 草稿全流程失败: {example_ocr_draft_lifecycle}",
             )
 
             if lang_name == "日语":
