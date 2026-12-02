@@ -955,6 +955,8 @@ class VocabAppTester:
             'await navigator.clipboard.read()',
             "modal.addEventListener('paste', event => this.handleExampleOcrPaste(event));",
             'async handleExampleOcrFiles(fileInput) {',
+            'splitExampleOcrMergedLine(value) {',
+            'async prepareExampleOcrImage(file) {',
             'parseExampleOcrText(rawText) {',
             'fillExampleOcrPairs(pairs) {',
             'this.EXAMPLE_OCR_MAX_FILES = 12;',
@@ -962,6 +964,11 @@ class VocabAppTester:
             f'this.EXAMPLE_OCR_LANGUAGES = {expected_ocr_languages};',
             'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js',
             'worker = await tesseract.createWorker(this.EXAMPLE_OCR_LANGUAGES, 1, {',
+            "tessedit_pageseg_mode: tesseract.PSM?.SINGLE_BLOCK || '6'",
+            "user_defined_dpi: '300'",
+            "preserve_interword_spaces: '1'",
+            'if (!pairs.length && preparedImage !== originalImage) {',
+            'result = await worker.recognize(originalImage);',
             'for (let index = 0; index < validation.files.length; index += 1) {',
             'const row = emptyRows.shift() || this.addExamplePairRow(null, false);',
             'if (!source || !translation || source.value.trim() || translation.value.trim()) return;',
@@ -7351,6 +7358,16 @@ class VocabAppTester:
                   : `この方法は痛みを和らげるのに効果てきめんだ。\n这个方法缓解疼痛很有效。`;
                 const expectedFirstCount = app.RESOURCE_LANGUAGE === 'kr' ? 3 : 2;
                 const parsedFirst = app.parseExampleOcrText(firstText);
+                const mergedText = app.RESOURCE_LANGUAGE === 'kr'
+                  ? `연인한테 돈을 계속 받아 쓰면서 등골을 빼먹는 건 너무하잖아. 一直向恋人要钱花，简直是在榨取对方的钱财，这也太过分了吧。`
+                  : `恋人からずっとお金をもらって、相手を食い物にするなんてひどすぎるよ。 一直向恋人要钱花，简直是在榨取对方的钱财，这也太过分了吧。`;
+                const parsedMerged = app.parseExampleOcrText(mergedText);
+                const expectedMergedSource = app.RESOURCE_LANGUAGE === 'kr'
+                  ? '연인한테 돈을 계속 받아 쓰면서 등골을 빼먹는 건 너무하잖아.'
+                  : '恋人からずっとお金をもらって、相手を食い物にするなんてひどすぎるよ。';
+                const mergedUserReportRecovered = parsedMerged.length === 1
+                  && parsedMerged[0]?.example === expectedMergedSource
+                  && parsedMerged[0]?.trans === '一直向恋人要钱花，简直是在榨取对方的钱财，这也太过分了吧。';
                 const partialRow = app.addExamplePairRow(null, false);
                 partialRow.querySelector('.example-source-input').value = '用户已经输入的原句';
                 partialRow.querySelector('.example-translation-input').value = '';
@@ -7397,6 +7414,7 @@ class VocabAppTester:
                 return {
                   controlsComplete,
                   parserCountCorrect: parsedFirst.length === expectedFirstCount && parsedSecond.length === 1,
+                  mergedUserReportRecovered,
                   firstFilledCorrect: firstFilled === expectedFirstCount,
                   partialPreserved,
                   emptyRowUsedFirst,
@@ -7415,6 +7433,94 @@ class VocabAppTester:
                 bool(example_ocr_draft_lifecycle and all(example_ocr_draft_lifecycle.values())),
                 f"[{lang_name}] 浏览器例句截图 OCR-解析顺序、空行优先、非空保护、分批追加与草稿隔离",
                 f"例句截图 OCR 草稿全流程失败: {example_ocr_draft_lifecycle}",
+            )
+            self.assert_true(
+                bool(example_ocr_draft_lifecycle and example_ocr_draft_lifecycle.get("mergedUserReportRecovered")),
+                f"[{lang_name}] 浏览器例句截图 OCR-用户反馈的两行合并结果可恢复为完整外文原句与中文翻译",
+                f"用户反馈的 OCR 合并行未正确恢复: {example_ocr_draft_lifecycle}",
+            )
+
+            example_ocr_low_resolution_fallback = driver.execute_async_script("""
+                const done = arguments[arguments.length - 1];
+                (async () => {
+                  const app = window.app;
+                  const originalLoader = app.loadExampleOcrLibrary;
+                  const originalPrepare = app.prepareExampleOcrImage;
+                  app.openWordModal();
+                  let inputFile = null;
+                  let preparedSource = null;
+                  const recognizedSources = [];
+                  let capturedParameters = null;
+                  let terminated = false;
+                  try {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = 120;
+                    canvas.height = 40;
+                    const context = canvas.getContext('2d');
+                    context.fillStyle = '#fff';
+                    context.fillRect(0, 0, canvas.width, canvas.height);
+                    context.fillStyle = '#000';
+                    context.font = '12px sans-serif';
+                    context.fillText('OCR test', 4, 22);
+                    const smallBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+                    const enlargedBlob = await originalPrepare.call(app, smallBlob);
+                    const enlargedBitmap = await createImageBitmap(enlargedBlob);
+                    const lowResolutionUpscaled = enlargedBlob !== smallBlob
+                      && enlargedBitmap.width > canvas.width
+                      && enlargedBitmap.height > canvas.height
+                      && Math.max(enlargedBitmap.width, enlargedBitmap.height) <= 3000;
+                    enlargedBitmap.close();
+
+                    inputFile = new File(['original'], 'reported-small.png', {type:'image/png'});
+                    preparedSource = new Blob(['prepared'], {type:'image/png'});
+                    app.prepareExampleOcrImage = async file => file === inputFile ? preparedSource : file;
+                    const fallbackText = app.RESOURCE_LANGUAGE === 'kr'
+                      ? `연인한테 돈을 계속 받아 쓰면서 등골을 빼먹는 건 너무하잖아.\n一直向恋人要钱花，简直是在榨取对方的钱财，这也太过分了吧。`
+                      : `恋人からずっとお金をもらって、相手を食い物にするなんてひどすぎるよ。\n一直向恋人要钱花，简直是在榨取对方的钱财，这也太过分了吧。`;
+                    const worker = {
+                      setParameters: async parameters => { capturedParameters = parameters; },
+                      recognize: async source => {
+                        recognizedSources.push(source);
+                        return {data:{text:recognizedSources.length === 1 ? '无法配对' : fallbackText}};
+                      },
+                      terminate: async () => { terminated = true; }
+                    };
+                    app.loadExampleOcrLibrary = async () => ({
+                      PSM:{SINGLE_BLOCK:'6'},
+                      createWorker: async () => worker
+                    });
+                    const handled = await app.handleExampleOcrFiles([inputFile]);
+                    const firstRow = document.querySelector('#examplePairsEditor .example-pair-row');
+                    const fallbackInserted = firstRow?.querySelector('.example-source-input')?.value.length > 0
+                      && firstRow?.querySelector('.example-translation-input')?.value === '一直向恋人要钱花，简直是在榨取对方的钱财，这也太过分了吧。';
+                    done({
+                      lowResolutionUpscaled,
+                      recognitionParametersApplied: capturedParameters?.tessedit_pageseg_mode === '6'
+                        && capturedParameters?.user_defined_dpi === '300'
+                        && capturedParameters?.preserve_interword_spaces === '1',
+                      preparedThenOriginalRetried: recognizedSources.length === 2
+                        && recognizedSources[0] === preparedSource
+                        && recognizedSources[1] === inputFile,
+                      fallbackInserted: handled === true && fallbackInserted,
+                      workerTerminated: terminated === true
+                    });
+                  } catch (error) {
+                    done({error:String(error?.message || error)});
+                  } finally {
+                    app.loadExampleOcrLibrary = originalLoader;
+                    app.prepareExampleOcrImage = originalPrepare;
+                    app.closeWordModal();
+                  }
+                })();
+            """)
+            self.assert_true(
+                bool(
+                    example_ocr_low_resolution_fallback
+                    and not example_ocr_low_resolution_fallback.get("error")
+                    and all(value is True for value in example_ocr_low_resolution_fallback.values())
+                ),
+                f"[{lang_name}] 浏览器例句截图 OCR-小图有界放大、识别参数、原图重试与 Worker 释放",
+                f"低分辨率截图恢复流程失败: {example_ocr_low_resolution_fallback}",
             )
 
             example_ocr_clipboard = driver.execute_async_script("""

@@ -25025,6 +25025,38 @@ class KrVocabApp {
     return String(value || '').normalize('NFC').replace(/[\t\f\v ]+/g, ' ').trim();
   }
 
+  splitExampleOcrMergedLine(value) {
+    const line = this.normalizeExampleOcrLine(value);
+    if (!line) return null;
+    const kanaPattern = /[\u3040-\u30ff\u31f0-\u31ff]/;
+    if (this.RESOURCE_LANGUAGE === 'kr') {
+      if (!/[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/.test(line)) return null;
+      const hanPattern = /[\u3400-\u4dbf\u4e00-\u9fff]/g;
+      let match = null;
+      while ((match = hanPattern.exec(line)) !== null) {
+        const example = this.normalizeExampleOcrLine(line.slice(0, match.index));
+        const trans = this.normalizeExampleOcrLine(line.slice(match.index));
+        const hanCount = (trans.match(/[\u3400-\u4dbf\u4e00-\u9fff]/g) || []).length;
+        if (hanCount >= 3 && this.isExampleOcrSourceLine(example, true) && this.isExampleOcrTranslationLine(trans)) {
+          return [example, trans];
+        }
+      }
+      return null;
+    }
+    if (!kanaPattern.test(line)) return null;
+    const boundaryPattern = /[。！？!?]/g;
+    let boundary = null;
+    while ((boundary = boundaryPattern.exec(line)) !== null) {
+      const example = this.normalizeExampleOcrLine(line.slice(0, boundary.index + 1));
+      const trans = this.normalizeExampleOcrLine(line.slice(boundary.index + 1));
+      const hanCount = (trans.match(/[\u3400-\u4dbf\u4e00-\u9fff]/g) || []).length;
+      if (hanCount >= 3 && !kanaPattern.test(trans) && this.isExampleOcrSourceLine(example, true) && this.isExampleOcrTranslationLine(trans)) {
+        return [example, trans];
+      }
+    }
+    return null;
+  }
+
   isExampleOcrSourceLine(value, strict = false) {
     const line = String(value || '');
     if (this.RESOURCE_LANGUAGE === 'kr') return /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/.test(line);
@@ -25037,11 +25069,17 @@ class KrVocabApp {
   }
 
   parseExampleOcrText(rawText) {
-    const lines = String(rawText || '')
+    const rawLines = String(rawText || '')
       .replace(/\r\n?/g, '\n')
       .split('\n')
       .map(line => this.normalizeExampleOcrLine(line))
       .filter(Boolean);
+    const lines = [];
+    rawLines.forEach(line => {
+      const recovered = this.splitExampleOcrMergedLine(line);
+      if (recovered) lines.push(...recovered);
+      else lines.push(line);
+    });
     if (lines.length < 2) return [];
 
     const alternating = [];
@@ -25067,6 +25105,49 @@ class KrVocabApp {
     });
     if (current?.example && current.trans) grouped.push(current);
     return grouped.filter(pair => this.isExampleOcrTranslationLine(pair.trans));
+  }
+
+  async prepareExampleOcrImage(file) {
+    if (!(file instanceof Blob)) return file;
+    let image = null;
+    let objectUrl = '';
+    try {
+      if (typeof createImageBitmap === 'function') {
+        image = await createImageBitmap(file);
+      } else if (typeof Image === 'function' && window.URL?.createObjectURL) {
+        objectUrl = window.URL.createObjectURL(file);
+        image = await new Promise((resolve, reject) => {
+          const element = new Image();
+          element.onload = () => resolve(element);
+          element.onerror = () => reject(new Error('截图解码失败'));
+          element.src = objectUrl;
+        });
+      }
+      const width = Number(image?.width || image?.naturalWidth || 0);
+      const height = Number(image?.height || image?.naturalHeight || 0);
+      if (!width || !height) return file;
+      const desiredScale = Math.min(3, Math.max(1, 1600 / width, 240 / height));
+      const boundedScale = Math.min(desiredScale, 3000 / Math.max(width, height));
+      if (boundedScale <= 1.05) return file;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(width * boundedScale));
+      canvas.height = Math.max(1, Math.round(height * boundedScale));
+      const context = canvas.getContext('2d');
+      if (!context) return file;
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png', 1));
+      return blob instanceof Blob ? blob : file;
+    } catch (error) {
+      console.warn('截图预处理失败，继续使用原图识别:', error);
+      return file;
+    } finally {
+      if (image && typeof image.close === 'function') image.close();
+      if (objectUrl) window.URL?.revokeObjectURL?.(objectUrl);
+    }
   }
 
   fillExampleOcrPairs(pairs) {
@@ -25137,14 +25218,29 @@ class KrVocabApp {
           this.updateExampleOcrStatus(`${prefix}${progress ? `（${progress}%）` : ''}…`, 'working');
         }
       });
+      if (typeof worker.setParameters === 'function') {
+        await worker.setParameters({
+          tessedit_pageseg_mode: tesseract.PSM?.SINGLE_BLOCK || '6',
+          user_defined_dpi: '300',
+          preserve_interword_spaces: '1'
+        });
+      }
       for (let index = 0; index < validation.files.length; index += 1) {
         if (!this.isExampleOcrBatchActive(batchId)) break;
         currentFileIndex = index + 1;
         this.updateExampleOcrStatus(`正在识别第 ${currentFileIndex}/${validation.files.length} 张：${validation.files[index].name}`, 'working');
         try {
-          const result = await worker.recognize(validation.files[index]);
+          const originalImage = validation.files[index];
+          const preparedImage = await this.prepareExampleOcrImage(originalImage);
+          let result = await worker.recognize(preparedImage);
           if (!this.isExampleOcrBatchActive(batchId)) break;
-          const pairs = this.parseExampleOcrText(result?.data?.text || '');
+          let pairs = this.parseExampleOcrText(result?.data?.text || '');
+          if (!pairs.length && preparedImage !== originalImage) {
+            this.updateExampleOcrStatus(`正在用原图重试第 ${currentFileIndex}/${validation.files.length} 张…`, 'working');
+            result = await worker.recognize(originalImage);
+            if (!this.isExampleOcrBatchActive(batchId)) break;
+            pairs = this.parseExampleOcrText(result?.data?.text || '');
+          }
           const inserted = this.fillExampleOcrPairs(pairs);
           if (inserted > 0) {
             insertedPairs += inserted;

@@ -335,6 +335,13 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "modal.addEventListener('paste', event => this.handleExampleOcrPaste(event));",
         "showExampleOcrPasteZone(true)",
         "contenteditable=\"true\"",
+        "splitExampleOcrMergedLine(value)",
+        "async prepareExampleOcrImage(file)",
+        "tessedit_pageseg_mode: tesseract.PSM?.SINGLE_BLOCK || '6'",
+        "user_defined_dpi: '300'",
+        "preserve_interword_spaces: '1'",
+        "preparedImage !== originalImage",
+        "worker.recognize(originalImage)",
     )
     for token in required_ocr_tokens:
         if token not in content:
