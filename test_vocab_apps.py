@@ -977,6 +977,10 @@ class VocabAppTester:
             '{ text: true, blocks: true }',
             'rectangle: this.getExampleOcrLineRectangle',
             'voteExampleOcrTranslation(originalValue, lineValue, rawValue) {',
+            'voteExampleOcrSource(originalValue, lineValue, rawValue) {',
+            'worker.reinitialize(this.EXAMPLE_OCR_LANGUAGES[0], 1);',
+            'anchorExampleOcrSourceToCurrentWord(sourceValue) {',
+            'this.anchorExampleOcrSourceToCurrentWord(pair?.example)',
             'for (let index = 0; index < validation.files.length; index += 1) {',
             'const row = emptyRows.shift() || this.addExamplePairRow(null, false);',
             'if (!source || !translation || source.value.trim() || translation.value.trim()) return;',
@@ -7539,6 +7543,9 @@ class VocabAppTester:
                   const sourceOne = isKr
                     ? '친구한테 계속 얹혀살 수는 없어서 일자리를 알아보기 시작했어.'
                     : '友達にずっと頼って暮らすわけにはいかないから、仕事を探し始めた。';
+                  const wrongSourceOne = isKr
+                    ? '친구한테 계속 없혀살 수는 없어서 일자리를 알아보기 시작했어.'
+                    : '有達にずっと頼って暮らすわけにはいかないから、仕事を探し始めた。';
                   const sourceTwo = isKr
                     ? '내가 너한테 얹혀살겠다는 것도 아닌데 왜 그렇게 걱정해?'
                     : '君に養ってもらうつもりでもないのに、どうしてそんなに心配するの？';
@@ -7546,10 +7553,10 @@ class VocabAppTester:
                   const correctTransTwo = '我又不是要靠你养着，你干吗那么担心？';
                   const wrongTransOne = '我不能一直靠朋友接济，所以开始找工人了。';
                   const mixedPairs = [
-                    {example:sourceOne, trans:wrongTransOne},
+                    {example:wrongSourceOne, trans:wrongTransOne},
                     {example:sourceTwo, trans:correctTransTwo}
                   ];
-                  const layoutTexts = [sourceOne, wrongTransOne, sourceTwo, correctTransTwo];
+                  const layoutTexts = [wrongSourceOne, wrongTransOne, sourceTwo, correctTransTwo];
                   const blocks = [{paragraphs:[{lines:layoutTexts.map((text, index) => ({
                     text,
                     bbox:{x0:10, y0:index * 30, x1:610, y1:index * 30 + 24}
@@ -7558,22 +7565,34 @@ class VocabAppTester:
                   const parameterModes = [];
                   const rectangleCalls = [];
                   let currentLanguage = null;
+                  let currentMode = null;
+                  let sourceCalls = 0;
+                  let translationCalls = 0;
                   const worker = {
                     reinitialize: async language => {
                       currentLanguage = language;
                       languageChanges.push(Array.isArray(language) ? [...language] : language);
                     },
-                    setParameters: async parameters => { parameterModes.push(parameters.tessedit_pageseg_mode); },
+                    setParameters: async parameters => {
+                      currentMode = parameters.tessedit_pageseg_mode;
+                      parameterModes.push(currentMode);
+                    },
                     recognize: async (image, options = {}) => {
-                      const top = options?.rectangle?.top;
                       rectangleCalls.push(options?.rectangle || null);
                       if (currentLanguage === 'chi_sim') {
-                        const passIndex = rectangleCalls.length;
+                        translationCalls += 1;
+                        const passIndex = translationCalls;
                         if (passIndex === 1 || passIndex === 3) return {data:{text:correctTransOne, confidence:92}};
                         if (passIndex === 2) return {data:{text:correctTransTwo, confidence:91}};
                         return {data:{text:'我双不是要靠你养着，你干吗那么担心？', confidence:84}};
                       }
-                      return {data:{text:top === 0 ? sourceOne : sourceTwo}};
+                      sourceCalls += 1;
+                      if (sourceCalls === 1 || sourceCalls === 3) return {data:{text:sourceOne, confidence:94}};
+                      if (sourceCalls === 2) return {data:{text:sourceTwo, confidence:93}};
+                      const isolatedWrongSourceTwo = isKr
+                        ? '내가 너한테 얹혀살겠다는 것도 아닌데 왜 그렇게 걱정헤?'
+                        : '君に養ってもらうつもりでもないのに、どうしてそんなに心配するの?';
+                      return {data:{text:isolatedWrongSourceTwo, confidence:85}};
                     }
                   };
                   try {
@@ -7594,22 +7613,49 @@ class VocabAppTester:
                       ]}]}]}},
                       mixedPairs
                     );
+                    const wordInput = document.getElementById('inputWord');
+                    const previousWordValue = wordInput?.value || '';
+                    const anchorWord = isKr ? '얹혀살다' : '支える';
+                    const wrongAnchorSource = isKr
+                      ? '친구한테 계속 없혀살 수는 없어서 일자리를 알아보기 시작했어.'
+                      : '友達をずっと枝えることはできない。';
+                    const expectedAnchorSource = isKr
+                      ? '친구한테 계속 얹혀살 수는 없어서 일자리를 알아보기 시작했어.'
+                      : '友達をずっと支えることはできない。';
+                    const ambiguousAnchorSource = isKr
+                      ? '없혀살 수는 없지만 없혀살 수도 있다.'
+                      : '枝える時も枝える必要がある。';
+                    const twoCharacterDifferenceSource = isKr
+                      ? '친구한테 계속 앉여살 수는 없다.'
+                      : '友達をずっと校ぁることはできない。';
+                    if (wordInput) wordInput.value = anchorWord;
+                    const currentWordUniqueNearMatchCorrected = app.anchorExampleOcrSourceToCurrentWord(wrongAnchorSource) === expectedAnchorSource;
+                    const ambiguousCurrentWordMatchPreserved = app.anchorExampleOcrSourceToCurrentWord(ambiguousAnchorSource) === ambiguousAnchorSource;
+                    const twoCharacterDifferencePreserved = app.anchorExampleOcrSourceToCurrentWord(twoCharacterDifferenceSource) === twoCharacterDifferenceSource;
+                    if (wordInput) wordInput.value = '';
+                    const emptyCurrentWordPreserved = app.anchorExampleOcrSourceToCurrentWord(wrongAnchorSource) === wrongAnchorSource;
+                    if (wordInput) wordInput.value = previousWordValue;
                     done({
                       wrongChineseCorrected: refined.length === 2
                         && refined[0]?.example === sourceOne
                         && refined[0]?.trans === correctTransOne
                         && refined[1]?.example === sourceTwo
                         && refined[1]?.trans === correctTransTwo,
-                      languageIsolationOrder: languageChanges.length === 2
-                        && languageChanges[0] === 'chi_sim'
-                        && JSON.stringify(languageChanges[1]) === JSON.stringify(app.EXAMPLE_OCR_LANGUAGES),
-                      singleLineRectanglesUsed: rectangleCalls.length === 4
+                      languageIsolationOrder: languageChanges.length === 3
+                        && languageChanges[0] === app.EXAMPLE_OCR_LANGUAGES[0]
+                        && languageChanges[1] === 'chi_sim'
+                        && JSON.stringify(languageChanges[2]) === JSON.stringify(app.EXAMPLE_OCR_LANGUAGES),
+                      singleLineRectanglesUsed: rectangleCalls.length === 8
                         && rectangleCalls.every(rectangle => rectangle && rectangle.width > 600 && rectangle.height > 24),
-                      modesRestored: parameterModes.filter(mode => mode === '7').length === 1
-                        && parameterModes.filter(mode => mode === '13').length === 1
+                      modesRestored: parameterModes.filter(mode => mode === '7').length === 2
+                        && parameterModes.filter(mode => mode === '13').length === 2
                         && parameterModes[parameterModes.length - 1] === '6',
                       ambiguousLayoutSafelySkipped: Array.isArray(ambiguous) && ambiguous.length === 0
-                        && languageChanges.length === 2
+                        && languageChanges.length === 3,
+                      currentWordUniqueNearMatchCorrected,
+                      ambiguousCurrentWordMatchPreserved,
+                      twoCharacterDifferencePreserved,
+                      emptyCurrentWordPreserved
                     });
                   } catch (error) {
                     done({error:String(error?.message || error)});
@@ -7622,8 +7668,8 @@ class VocabAppTester:
                     and not example_ocr_single_language_refinement.get("error")
                     and all(value is True for value in example_ocr_single_language_refinement.values())
                 ),
-                f"[{lang_name}] 浏览器例句截图 OCR-混合模型中文错字经带留白中文单语言行复核修正且歧义布局安全回退",
-                f"单语言逐行精识别未正确修正或回退: {example_ocr_single_language_refinement}",
+                f"[{lang_name}] 浏览器例句截图 OCR-外文与中文近形错字经各自单语言双模式投票修正且歧义布局安全回退",
+                f"外文/中文单语言双模式投票未正确修正或回退: {example_ocr_single_language_refinement}",
             )
 
             example_ocr_clipboard = driver.execute_async_script("""

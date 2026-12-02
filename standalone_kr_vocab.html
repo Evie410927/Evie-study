@@ -25241,6 +25241,21 @@ class KrVocabApp {
     return !Number.isFinite(originalConfidence) || !Number.isFinite(candidateConfidence) || candidateConfidence >= originalConfidence - 8;
   }
 
+  normalizeExampleOcrSourceText(value) {
+    return this.normalizeExampleOcrLine(String(value || '').replace(/\r?\n/g, ' ')).replace(/\s+([。！？!?.,])/g, '$1');
+  }
+
+  isSafeExampleOcrSourceRefinement(layoutLine, refinedText, refinedConfidence) {
+    const original = this.normalizeExampleOcrSourceText(layoutLine?.text);
+    const refined = this.normalizeExampleOcrSourceText(refinedText);
+    if (!this.isExampleOcrSourceLine(refined, true)) return false;
+    const lengthRatio = refined.length / Math.max(1, original.length);
+    if (lengthRatio < 0.8 || lengthRatio > 1.2 || this.getExampleOcrTextDifferenceRatio(original, refined) > 0.18) return false;
+    const originalConfidence = typeof layoutLine?.confidence === 'number' ? layoutLine.confidence : NaN;
+    const candidateConfidence = typeof refinedConfidence === 'number' ? refinedConfidence : NaN;
+    return !Number.isFinite(originalConfidence) || !Number.isFinite(candidateConfidence) || candidateConfidence >= originalConfidence - 8;
+  }
+
   normalizeExampleOcrTranslationText(value) {
     let text = this.normalizeExampleOcrLine(String(value || '').replace(/\r?\n/g, ' '));
     let previous = '';
@@ -25251,16 +25266,74 @@ class KrVocabApp {
     return text.replace(/\s+([，。！？、；：,.!?])/g, '$1');
   }
 
+  voteExampleOcrCharacters(original, line, raw) {
+    const originalCharacters = Array.from(original);
+    const lineCharacters = Array.from(line);
+    const rawCharacters = Array.from(raw);
+    if (!originalCharacters.length || lineCharacters.length !== originalCharacters.length || rawCharacters.length !== originalCharacters.length) {
+      return original;
+    }
+    return originalCharacters.map((character, index) => {
+      if (lineCharacters[index] === rawCharacters[index]) return lineCharacters[index];
+      return character;
+    }).join('');
+  }
+
+  voteExampleOcrSource(originalValue, lineValue, rawValue) {
+    return this.voteExampleOcrCharacters(
+      this.normalizeExampleOcrSourceText(originalValue),
+      this.normalizeExampleOcrSourceText(lineValue),
+      this.normalizeExampleOcrSourceText(rawValue)
+    );
+  }
+
+  getExampleOcrCurrentWordAnchors() {
+    const wordInput = document.getElementById('inputWord');
+    const word = this.normalizeExampleOcrLine(wordInput?.value);
+    const wordCharacters = Array.from(word);
+    if (wordCharacters.length < 3 || /\s/.test(word)) return [];
+    const anchors = [word];
+    if (this.RESOURCE_LANGUAGE === 'kr' && word.endsWith('다') && wordCharacters.length > 3) {
+      anchors.push(wordCharacters.slice(0, -1).join(''));
+    }
+    return [...new Set(anchors.filter(anchor => Array.from(anchor).length >= 3))];
+  }
+
+  getExampleOcrSameLengthDifferenceCount(leftValue, rightValue) {
+    const left = Array.from(String(leftValue || ''));
+    const right = Array.from(String(rightValue || ''));
+    if (left.length !== right.length) return Number.POSITIVE_INFINITY;
+    return left.reduce((count, character, index) => count + (character === right[index] ? 0 : 1), 0);
+  }
+
+  anchorExampleOcrSourceToCurrentWord(sourceValue) {
+    const source = this.normalizeExampleOcrSourceText(sourceValue);
+    const anchors = this.getExampleOcrCurrentWordAnchors();
+    if (!source || !anchors.length || anchors.some(anchor => source.includes(anchor))) return source;
+    const sourceCharacters = Array.from(source);
+    const hangulPattern = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/;
+    const candidates = [];
+    anchors.forEach(anchor => {
+      const anchorCharacters = Array.from(anchor);
+      for (let start = 0; start + anchorCharacters.length <= sourceCharacters.length; start += 1) {
+        if (this.RESOURCE_LANGUAGE === 'kr' && start > 0 && hangulPattern.test(sourceCharacters[start - 1])) continue;
+        const candidate = sourceCharacters.slice(start, start + anchorCharacters.length).join('');
+        if (this.getExampleOcrSameLengthDifferenceCount(candidate, anchor) === 1) {
+          candidates.push({ start, length: anchorCharacters.length, anchor });
+        }
+      }
+    });
+    if (candidates.length !== 1) return source;
+    const match = candidates[0];
+    sourceCharacters.splice(match.start, match.length, ...Array.from(match.anchor));
+    return sourceCharacters.join('');
+  }
+
   voteExampleOcrTranslation(originalValue, lineValue, rawValue) {
     const original = this.normalizeExampleOcrTranslationText(originalValue);
     const line = this.normalizeExampleOcrTranslationText(lineValue);
     const raw = this.normalizeExampleOcrTranslationText(rawValue);
-    if (!original || line.length !== original.length || raw.length !== original.length) return original;
-    return Array.from(original).map((character, index) => {
-      if (line[index] === raw[index]) return line[index];
-      if (line[index] === character || raw[index] === character) return character;
-      return character;
-    }).join('');
+    return this.voteExampleOcrCharacters(original, line, raw);
   }
 
   async setExampleOcrWorkerMode(worker, tesseract, mode = 'block') {
@@ -25285,9 +25358,26 @@ class KrVocabApp {
     }
     let workerLanguageChanged = false;
     try {
-      const refined = pairs.map(pair => ({ example: pair.example, trans: '' }));
-      await worker.reinitialize('chi_sim', 1);
+      const refined = pairs.map(() => ({ example: '', trans: '' }));
+      await worker.reinitialize(this.EXAMPLE_OCR_LANGUAGES[0], 1);
       workerLanguageChanged = true;
+      await this.setExampleOcrWorkerMode(worker, tesseract, 'line');
+      const sourceLineResults = [];
+      for (let index = 0; index < pairs.length; index += 1) {
+        const layoutIndex = index * 2;
+        const sourceResult = await worker.recognize(image, { rectangle: this.getExampleOcrLineRectangle(lines, layoutIndex, result) });
+        sourceLineResults.push(sourceResult?.data || {});
+      }
+      await this.setExampleOcrWorkerMode(worker, tesseract, 'raw');
+      for (let index = 0; index < pairs.length; index += 1) {
+        const layoutIndex = index * 2;
+        const sourceRawResult = await worker.recognize(image, { rectangle: this.getExampleOcrLineRectangle(lines, layoutIndex, result) });
+        const votedSource = this.voteExampleOcrSource(lines[layoutIndex]?.text, sourceLineResults[index]?.text, sourceRawResult?.data?.text);
+        const sourceConfidence = Math.max(Number(sourceLineResults[index]?.confidence) || 0, Number(sourceRawResult?.data?.confidence) || 0);
+        if (!this.isSafeExampleOcrSourceRefinement(lines[layoutIndex], votedSource, sourceConfidence)) return [];
+        refined[index].example = votedSource;
+      }
+      await worker.reinitialize('chi_sim', 1);
       await this.setExampleOcrWorkerMode(worker, tesseract, 'line');
       const lineResults = [];
       for (let index = 0; index < pairs.length; index += 1) {
@@ -25413,6 +25503,10 @@ class KrVocabApp {
             if (!this.isExampleOcrBatchActive(batchId)) break;
             if (refinedPairs.length === pairs.length) pairs = refinedPairs;
           }
+          pairs = pairs.map(pair => ({
+            example: this.anchorExampleOcrSourceToCurrentWord(pair?.example),
+            trans: pair?.trans
+          }));
           const inserted = this.fillExampleOcrPairs(pairs);
           if (inserted > 0) {
             insertedPairs += inserted;

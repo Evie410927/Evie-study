@@ -350,6 +350,10 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "{ text: true, blocks: true }",
         "rectangle: this.getExampleOcrLineRectangle",
         "voteExampleOcrTranslation(originalValue, lineValue, rawValue)",
+        "voteExampleOcrSource(originalValue, lineValue, rawValue)",
+        "worker.reinitialize(this.EXAMPLE_OCR_LANGUAGES[0], 1)",
+        "anchorExampleOcrSourceToCurrentWord(sourceValue)",
+        "this.anchorExampleOcrSourceToCurrentWord(pair?.example)",
     )
     for token in required_ocr_tokens:
         if token not in content:
