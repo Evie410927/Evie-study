@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contractVersion": "2026-12-02.1",
+  "contractVersion": "2026-12-02.2",
   "authority": {
     "qualityContract": "config/quality-contract.json",
     "architecture": "docs/architecture.md",
@@ -234,8 +234,10 @@
     },
     "wordEditorExampleImageOcr": {
       "buttonId": "exampleImageOcrBtn",
+      "fileButtonId": "exampleImageFileBtn",
       "fileInputId": "exampleImageOcrInput",
       "statusId": "exampleImageOcrStatus",
+      "pasteZoneId": "exampleImagePasteZone",
       "placement": "example-section-label-right-side",
       "acceptedMimeTypes": ["image/png", "image/jpeg", "image/webp"],
       "multipleUpload": true,
@@ -247,6 +249,10 @@
       "jpLanguages": ["jpn", "chi_sim"],
       "processingOrder": "user-file-selection-order-sequential",
       "workerReuse": "single-worker-per-batch-then-terminate",
+      "clipboardEntrances": ["direct-button-read", "word-modal-paste-event", "focused-paste-zone"],
+      "clipboardApi": "navigator.clipboard.read-on-user-gesture",
+      "clipboardFallback": "focus-contenteditable-paste-zone-for-ctrl-v-or-mobile-long-press",
+      "filePickerFallback": "separate-adjacent-image-button",
       "draftFillPolicy": "fill-completely-empty-pairs-first-then-append-without-overwriting-non-empty-inputs",
       "incompletePairPolicy": "reject-incomplete-recognition-without-mutating-that-pair",
       "storagePolicy": "transient-draft-only-no-word-storage-resource-library-or-cloud-write-before-save",

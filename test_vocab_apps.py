@@ -942,11 +942,18 @@ class VocabAppTester:
         expected_ocr_languages = "['kor', 'chi_sim']" if lang_name == "韩语" else "['jpn', 'chi_sim']"
         example_image_ocr = all(token in content for token in (
             'id="exampleImageOcrBtn"',
+            'id="exampleImageFileBtn"',
             'id="exampleImageOcrInput"',
             'id="exampleImageOcrStatus"',
+            'id="exampleImagePasteZone"',
+            'contenteditable="true"',
             'accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" multiple',
             'class="example-image-ocr-btn"',
             'selectExampleOcrImages() {',
+            'async pasteExampleOcrImages() {',
+            'handleExampleOcrPaste(event) {',
+            'await navigator.clipboard.read()',
+            "modal.addEventListener('paste', event => this.handleExampleOcrPaste(event));",
             'async handleExampleOcrFiles(fileInput) {',
             'parseExampleOcrText(rawText) {',
             'fillExampleOcrPairs(pairs) {',
@@ -7408,6 +7415,106 @@ class VocabAppTester:
                 bool(example_ocr_draft_lifecycle and all(example_ocr_draft_lifecycle.values())),
                 f"[{lang_name}] 浏览器例句截图 OCR-解析顺序、空行优先、非空保护、分批追加与草稿隔离",
                 f"例句截图 OCR 草稿全流程失败: {example_ocr_draft_lifecycle}",
+            )
+
+            example_ocr_clipboard = driver.execute_async_script("""
+                const done = arguments[arguments.length - 1];
+                (async () => {
+                  const app = window.app;
+                  app.openWordModal();
+                  const modal = document.getElementById('wordModal');
+                  const zone = document.getElementById('exampleImagePasteZone');
+                  const originalHandler = app.handleExampleOcrFiles;
+                  const originalClipboard = navigator.clipboard;
+                  const capturedBatches = [];
+                  app.handleExampleOcrFiles = async source => {
+                    const files = Array.from(source || []);
+                    capturedBatches.push(files.map(file => ({name:file.name, type:file.type, size:file.size})));
+                    return files.length > 0;
+                  };
+                  try {
+                    const clipboardBlob = new Blob(['clipboard-image'], {type:'image/png'});
+                    Object.defineProperty(navigator, 'clipboard', {
+                      configurable: true,
+                      value: {read: async () => [{types:['image/png'], getType: async () => clipboardBlob}]}
+                    });
+                    const directRead = await app.pasteExampleOcrImages();
+                    const directReadConverted = directRead === true
+                      && capturedBatches[0]?.length === 1
+                      && capturedBatches[0][0].type === 'image/png'
+                      && capturedBatches[0][0].name.endsWith('.png');
+
+                    Object.defineProperty(navigator, 'clipboard', {
+                      configurable: true,
+                      value: {read: async () => { throw new Error('permission-denied'); }}
+                    });
+                    const fallbackResult = await app.pasteExampleOcrImages();
+                    const permissionFallbackVisible = fallbackResult === false
+                      && zone?.hidden === false
+                      && document.activeElement === zone;
+
+                    const pastedFile = new File(['pasted-image'], 'pasted.webp', {type:'image/webp'});
+                    let imagePrevented = false;
+                    const pastedByEvent = await app.handleExampleOcrPaste({
+                      clipboardData: {items:[{kind:'file', type:'image/webp', getAsFile:() => pastedFile}]},
+                      preventDefault: () => { imagePrevented = true; },
+                      target: zone
+                    });
+                    const pasteEventConverted = pastedByEvent === true
+                      && imagePrevented
+                      && capturedBatches[1]?.[0]?.type === 'image/webp'
+                      && capturedBatches[1]?.[0]?.name.startsWith('pasted_')
+                      && capturedBatches[1]?.[0]?.name.endsWith('.webp');
+
+                    let textPrevented = false;
+                    const textPasteIgnored = await app.handleExampleOcrPaste({
+                      clipboardData: {items:[{kind:'string', type:'text/plain', getAsFile:() => null}]},
+                      preventDefault: () => { textPrevented = true; },
+                      target: document.getElementById('inputMeaning')
+                    }) === false && textPrevented === false;
+
+                    const beforeModalPaste = capturedBatches.length;
+                    const modalPasteEvent = new Event('paste', {bubbles:true, cancelable:true});
+                    Object.defineProperty(modalPasteEvent, 'clipboardData', {
+                      value: {items:[{kind:'file', type:'image/png', getAsFile:() => new File(['modal'], 'modal.png', {type:'image/png'})}]}
+                    });
+                    modal.dispatchEvent(modalPasteEvent);
+                    await new Promise(resolve => setTimeout(resolve, 0));
+                    const modalDirectPasteBound = capturedBatches.length === beforeModalPaste + 1
+                      && capturedBatches[capturedBatches.length - 1]?.[0]?.type === 'image/png'
+                      && capturedBatches[capturedBatches.length - 1]?.[0]?.name.startsWith('pasted_')
+                      && capturedBatches[capturedBatches.length - 1]?.[0]?.name.endsWith('.png');
+
+                    done({directReadConverted, permissionFallbackVisible, pasteEventConverted, textPasteIgnored, modalDirectPasteBound});
+                  } catch (error) {
+                    done({error:String(error?.message || error)});
+                  } finally {
+                    app.handleExampleOcrFiles = originalHandler;
+                    try {
+                      Object.defineProperty(navigator, 'clipboard', {configurable:true, value:originalClipboard});
+                    } catch (error) {}
+                    app.showExampleOcrPasteZone(false);
+                    app.closeWordModal();
+                  }
+                })();
+            """)
+            self.assert_true(
+                bool(
+                    example_ocr_clipboard
+                    and not example_ocr_clipboard.get("error")
+                    and all(
+                        example_ocr_clipboard.get(key) is True
+                        for key in (
+                            "directReadConverted",
+                            "permissionFallbackVisible",
+                            "pasteEventConverted",
+                            "textPasteIgnored",
+                            "modalDirectPasteBound",
+                        )
+                    )
+                ),
+                f"[{lang_name}] 浏览器例句 OCR-剪贴板直读、Ctrl+V、权限后备粘贴区与文本粘贴隔离",
+                f"剪贴板图片快捷入口或后备粘贴流程失败: {example_ocr_clipboard}",
             )
 
             if lang_name == "日语":

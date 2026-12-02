@@ -292,8 +292,10 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
 
     ocr_contract = contract["uiContracts"]["wordEditorExampleImageOcr"]
     ocr_button = parser.elements_by_id.get(ocr_contract["buttonId"])
+    ocr_file_button = parser.elements_by_id.get(ocr_contract["fileButtonId"])
     ocr_input = parser.elements_by_id.get(ocr_contract["fileInputId"])
     ocr_status = parser.elements_by_id.get(ocr_contract["statusId"])
+    ocr_paste_zone = parser.elements_by_id.get(ocr_contract["pasteZoneId"])
     if ocr_button is None or ocr_button["tag"] != "button":
         fail(errors, f"{relative_path}: 缺少例句截图 OCR 按钮 #{ocr_contract['buttonId']}")
     if ocr_input is None or ocr_input["tag"] != "input":
@@ -307,6 +309,10 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
                 fail(errors, f"{relative_path}: 例句截图输入缺少格式 {accepted_type}")
     if ocr_status is None:
         fail(errors, f"{relative_path}: 缺少例句 OCR 进度节点 #{ocr_contract['statusId']}")
+    if ocr_file_button is None or ocr_file_button["tag"] != "button":
+        fail(errors, f"{relative_path}: 缺少例句 OCR 图片文件备用按钮 #{ocr_contract['fileButtonId']}")
+    if ocr_paste_zone is None or ocr_paste_zone["attrs"].get("contenteditable") != "true":
+        fail(errors, f"{relative_path}: 缺少可聚焦的例句图片页内粘贴区 #{ocr_contract['pasteZoneId']}")
     expected_ocr_languages = "['kor', 'chi_sim']" if "_kr_" in relative_path else "['jpn', 'chi_sim']"
     required_ocr_tokens = (
         f"this.EXAMPLE_OCR_MAX_FILES = {ocr_contract['maximumFilesPerSelection']};",
@@ -322,6 +328,13 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "source.value.trim() || translation.value.trim()",
         "try { await worker.terminate(); }",
         "if (this._exampleOcrBusy)",
+        "async pasteExampleOcrImages()",
+        "await navigator.clipboard.read()",
+        "handleExampleOcrPaste(event)",
+        "event?.clipboardData?.items",
+        "modal.addEventListener('paste', event => this.handleExampleOcrPaste(event));",
+        "showExampleOcrPasteZone(true)",
+        "contenteditable=\"true\"",
     )
     for token in required_ocr_tokens:
         if token not in content:

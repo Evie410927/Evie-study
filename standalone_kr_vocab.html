@@ -3244,6 +3244,11 @@ body::-webkit-scrollbar,
   margin-bottom: 6px;
 }
 .example-section-heading .form-label { margin-bottom: 0; }
+.example-image-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
 .example-image-ocr-btn {
   display: inline-flex;
   align-items: center;
@@ -3260,13 +3265,50 @@ body::-webkit-scrollbar,
   cursor: pointer;
 }
 .example-image-ocr-btn:hover,
-.example-image-ocr-btn:focus-visible {
+.example-image-ocr-btn:focus-visible,
+.example-image-file-btn:hover,
+.example-image-file-btn:focus-visible {
   border-style: solid;
   outline: none;
   background: rgba(236, 72, 153, 0.14);
 }
 .example-image-ocr-btn:disabled { cursor: wait; opacity: 0.62; }
+.example-image-file-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-size: 15px;
+  cursor: pointer;
+}
+.example-image-file-btn:disabled { cursor: wait; opacity: 0.62; }
 .example-image-ocr-input { display: none; }
+.example-image-paste-zone {
+  min-height: 44px;
+  margin: 0 0 7px;
+  padding: 10px 12px;
+  border: 1px dashed var(--accent-primary);
+  border-radius: 10px;
+  background: rgba(236, 72, 153, 0.06);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+  box-sizing: border-box;
+  cursor: text;
+}
+.example-image-paste-zone[hidden] { display: none; }
+.example-image-paste-zone:focus {
+  border-style: solid;
+  outline: 2px solid rgba(236, 72, 153, 0.18);
+  color: var(--text-primary);
+}
 .example-image-ocr-status {
   display: none;
   min-height: 18px;
@@ -17601,9 +17643,13 @@ body::-webkit-scrollbar,
           <div class="form-group">
             <div class="example-section-heading">
               <label class="form-label">例句</label>
-              <button id="exampleImageOcrBtn" type="button" class="example-image-ocr-btn" aria-label="上传截图并识别韩中例句" title="上传一张或多张截图，按顺序识别韩中例句" onclick="(window.app||window.vocabApp).selectExampleOcrImages()">📷 <span>识别截图</span></button>
-              <input id="exampleImageOcrInput" class="example-image-ocr-input" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" multiple onchange="(window.app||window.vocabApp).handleExampleOcrFiles(this)">
+              <div class="example-image-actions">
+                <button id="exampleImageOcrBtn" type="button" class="example-image-ocr-btn" aria-label="粘贴并识别韩中例句截图" title="读取剪贴板图片；也可在弹窗内直接按 Ctrl+V" onclick="(window.app||window.vocabApp).pasteExampleOcrImages()">📋 <span>粘贴识别</span></button>
+                <button id="exampleImageFileBtn" type="button" class="example-image-file-btn" aria-label="从文件选择韩中例句截图" title="从文件选择一张或多张截图" onclick="(window.app||window.vocabApp).selectExampleOcrImages()">🖼️</button>
+                <input id="exampleImageOcrInput" class="example-image-ocr-input" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" multiple onchange="(window.app||window.vocabApp).handleExampleOcrFiles(this)">
+              </div>
             </div>
+            <div id="exampleImagePasteZone" class="example-image-paste-zone" contenteditable="true" role="textbox" aria-label="在这里粘贴例句截图" aria-multiline="false" spellcheck="false" hidden>请按 Ctrl+V 粘贴截图；手机可长按此处选择“粘贴”</div>
             <div id="exampleImageOcrStatus" class="example-image-ocr-status" role="status" aria-live="polite"></div>
             <div id="examplePairsEditor" class="example-pairs-editor">
               <div class="example-pair-columns" aria-hidden="true"><span></span><span>韩语原句</span><span>中文翻译</span><span></span></div>
@@ -24105,6 +24151,9 @@ class KrVocabApp {
         e.stopPropagation();
       });
 
+      const modal = document.getElementById('wordModal');
+      if (modal) modal.addEventListener('paste', event => this.handleExampleOcrPaste(event));
+
       document.getElementById('inputReading')?.addEventListener('blur', (e) => {
         this.formatReadingInput(e.target);
       });
@@ -24794,24 +24843,112 @@ class KrVocabApp {
   setExampleOcrBusy(isBusy) {
     this._exampleOcrBusy = Boolean(isBusy);
     const button = document.getElementById('exampleImageOcrBtn');
+    const fileButton = document.getElementById('exampleImageFileBtn');
     const saveButton = document.getElementById('saveWordBtn');
     if (button) {
       button.disabled = this._exampleOcrBusy;
       if (this._exampleOcrBusy) button.setAttribute('aria-busy', 'true');
       else button.removeAttribute('aria-busy');
     }
+    if (fileButton) fileButton.disabled = this._exampleOcrBusy;
     if (saveButton) saveButton.disabled = this._exampleOcrBusy || Boolean(this._wordModalSaveInFlight);
   }
 
   resetExampleOcrUi() {
     const input = document.getElementById('exampleImageOcrInput');
     if (input) input.value = '';
+    this.showExampleOcrPasteZone(false);
     this.updateExampleOcrStatus();
     const button = document.getElementById('exampleImageOcrBtn');
+    const fileButton = document.getElementById('exampleImageFileBtn');
     if (button && !this._exampleOcrBusy) {
       button.disabled = false;
       button.removeAttribute('aria-busy');
     }
+    if (fileButton && !this._exampleOcrBusy) fileButton.disabled = false;
+  }
+
+  showExampleOcrPasteZone(show = true) {
+    const zone = document.getElementById('exampleImagePasteZone');
+    if (!zone) return false;
+    zone.textContent = '请按 Ctrl+V 粘贴截图；手机可长按此处选择“粘贴”';
+    zone.hidden = !show;
+    if (show) {
+      const focusZone = () => {
+        if (!zone.hidden && typeof zone.focus === 'function') zone.focus();
+      };
+      focusZone();
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focusZone);
+    }
+    return true;
+  }
+
+  getExampleOcrClipboardExtension(type) {
+    const normalizedType = String(type || '').toLowerCase();
+    if (normalizedType === 'image/jpeg') return 'jpg';
+    if (normalizedType === 'image/webp') return 'webp';
+    return 'png';
+  }
+
+  createExampleOcrClipboardFile(blob, index = 0, prefix = 'clipboard') {
+    if (!(blob instanceof Blob) || !String(blob.type || '').startsWith('image/')) return null;
+    const type = String(blob.type || 'image/png').toLowerCase();
+    const extension = this.getExampleOcrClipboardExtension(type);
+    return new File([blob], `${prefix}_${Date.now()}_${index + 1}.${extension}`, {
+      type,
+      lastModified: Date.now()
+    });
+  }
+
+  async pasteExampleOcrImages() {
+    if (this._exampleOcrBusy) return false;
+    this.showExampleOcrPasteZone(true);
+    if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') {
+      this.updateExampleOcrStatus('当前浏览器不能直接读取图片，请按 Ctrl+V；手机可在上方区域长按粘贴', 'working');
+      return false;
+    }
+    this.updateExampleOcrStatus('正在读取剪贴板图片…', 'working');
+    try {
+      const clipboardItems = await navigator.clipboard.read();
+      const files = [];
+      for (const item of clipboardItems) {
+        const imageType = Array.from(item?.types || []).find(type => ['image/png', 'image/jpeg', 'image/webp'].includes(String(type).toLowerCase()));
+        if (!imageType || typeof item.getType !== 'function') continue;
+        const blob = await item.getType(imageType);
+        const file = this.createExampleOcrClipboardFile(blob, files.length);
+        if (file) files.push(file);
+      }
+      if (!files.length) {
+        this.updateExampleOcrStatus('剪贴板里没有可识别的图片，请复制截图后重试，或使用右侧图片按钮', 'error');
+        this.showExampleOcrPasteZone(true);
+        return false;
+      }
+      this.showExampleOcrPasteZone(false);
+      return await this.handleExampleOcrFiles(files);
+    } catch (error) {
+      console.warn('浏览器直接读取剪贴板图片失败，已切换到手动粘贴:', error);
+      this.updateExampleOcrStatus('请按 Ctrl+V 粘贴截图；手机可在上方区域长按选择“粘贴”', 'working');
+      this.showExampleOcrPasteZone(true);
+      return false;
+    }
+  }
+
+  handleExampleOcrPaste(event) {
+    const items = Array.from(event?.clipboardData?.items || []);
+    const files = items.filter(item => item?.kind === 'file' && ['image/png', 'image/jpeg', 'image/webp'].includes(String(item.type || '').toLowerCase()))
+      .map((item, index) => this.createExampleOcrClipboardFile(item.getAsFile?.(), index, 'pasted'))
+      .filter(Boolean);
+    if (!files.length) {
+      if (event?.target?.id === 'exampleImagePasteZone') {
+        event.preventDefault?.();
+        this.updateExampleOcrStatus('剪贴板内容不是支持的图片，请复制 PNG、JPEG 或 WebP 截图', 'error');
+        this.showExampleOcrPasteZone(true);
+      }
+      return false;
+    }
+    event.preventDefault?.();
+    this.showExampleOcrPasteZone(false);
+    return this.handleExampleOcrFiles(files);
   }
 
   selectExampleOcrImages() {
@@ -24968,8 +25105,9 @@ class KrVocabApp {
 
   async handleExampleOcrFiles(fileInput) {
     if (this._exampleOcrBusy) return false;
-    const validation = this.validateExampleOcrFiles(fileInput?.files);
-    if (fileInput) fileInput.value = '';
+    const isFileInput = Boolean(fileInput && typeof fileInput === 'object' && 'files' in fileInput);
+    const validation = this.validateExampleOcrFiles(isFileInput ? fileInput.files : fileInput);
+    if (isFileInput) fileInput.value = '';
     if (validation.error) {
       this.updateExampleOcrStatus(validation.error, 'error');
       this.showToast(validation.error);
