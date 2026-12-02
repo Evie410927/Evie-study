@@ -10421,7 +10421,7 @@ class JpVocabApp {
       );
       const normalizedRecords = records.map(record => ({
         ...record,
-        language: ['kr', 'jp'].includes(String(record.language || '').toLowerCase())
+        language: ['kr', 'jp', 'en'].includes(String(record.language || '').toLowerCase())
           ? String(record.language).toLowerCase()
           : this.RESOURCE_LEGACY_LANGUAGE,
         updatedAt: Number(record.updatedAt || record.addedAt || migrationTime),
@@ -10441,7 +10441,7 @@ class JpVocabApp {
         const original = records[index] || {};
         return !original.updatedAt || original.sha256 === undefined || original.storagePath === undefined || original.cloudState === undefined
           || original.sortOrder === undefined || !original.orderUpdatedAt || original.orderDirty === undefined || original.metadataDirty === undefined
-          || !['kr', 'jp'].includes(String(original.language || '').toLowerCase());
+          || !['kr', 'jp', 'en'].includes(String(original.language || '').toLowerCase());
       });
       if (needsMigration) await this.putResourceRecords(normalizedRecords);
       this.resourceFiles = this.sortResourceRecords(normalizedRecords.filter(record => record.language === this.RESOURCE_LANGUAGE));
@@ -10494,7 +10494,7 @@ class JpVocabApp {
     } finally { db.close(); }
     const normalizedRecords = records.map(record => ({
       ...record,
-      language: ['kr', 'jp'].includes(String(record.language || '').toLowerCase())
+      language: ['kr', 'jp', 'en'].includes(String(record.language || '').toLowerCase())
         ? String(record.language).toLowerCase()
         : this.RESOURCE_LEGACY_LANGUAGE
     }));
@@ -10830,7 +10830,7 @@ class JpVocabApp {
   }
 
   async applyResourceTombstone(tombstone) {
-    const language = ['kr', 'jp'].includes(String(tombstone?.language || '').toLowerCase())
+    const language = ['kr', 'jp', 'en'].includes(String(tombstone?.language || '').toLowerCase())
       ? String(tombstone.language).toLowerCase()
       : this.RESOURCE_LEGACY_LANGUAGE;
     if (language !== this.RESOURCE_LANGUAGE) return false;
@@ -10854,7 +10854,7 @@ class JpVocabApp {
     if (!accessToken || !userId) throw new Error('学习资料同步需要有效登录');
     await this.loadResourceFiles();
     const cloudRows = (await this.fetchResourceCloudRows(accessToken)).filter(row => {
-      const language = ['kr', 'jp'].includes(String(row?.language || '').toLowerCase())
+      const language = ['kr', 'jp', 'en'].includes(String(row?.language || '').toLowerCase())
         ? String(row.language).toLowerCase()
         : this.RESOURCE_LEGACY_LANGUAGE;
       return language === this.RESOURCE_LANGUAGE;

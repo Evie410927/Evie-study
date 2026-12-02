@@ -2,13 +2,13 @@
 
 ## 目标
 
-本项目交付两个可直接打开和部署的单文件应用：韩语单词本与日语单词本。两端共享相同的页面结构、交互和存储协议，仅保留质量契约明确允许的语言差异。
+本项目交付三个可直接打开和部署的单文件应用：韩语、日语与英语单词本。三端共享相同的页面结构、交互和存储协议，仅保留质量契约明确允许的语言差异。
 
 ## 系统边界
 
 ```text
 用户交互
-  -> KR / JP 单文件应用
+  -> KR / JP / EN 单文件应用
      -> 内存状态 this.words
      -> SafeStorage
         -> localStorage
@@ -29,8 +29,9 @@
 |---|---|---|
 | `standalone_kr_vocab.html` | 韩语数据和完整应用运行时 | JP 镜像、存储迁移、浏览器回归 |
 | `standalone_jp_vocab.html` | 日语数据和完整应用运行时 | KR 镜像、`krMeaning` 特例、浏览器回归 |
+| `standalone_en_vocab.html` | 英语数据和完整应用运行时 | 三端镜像、`krMeaning`、`en` 分区、浏览器回归 |
 | `supabase_vocab_sync.sql` | 云端数据结构、主键和 RLS | 前端 payload、认证、分页和版本协议 |
-| `test_vocab_apps.py` | 静态契约及真实浏览器回归 | 两端对称覆盖、测试隔离和可重复性 |
+| `test_vocab_apps.py` | 静态契约及真实浏览器回归 | 三端对称覆盖、测试隔离和可重复性 |
 | `AGENTS.md`、`rules/` | AI 行为、语言学习与交付流程 | 不得与质量契约和已接受 ADR 冲突 |
 
 ## 架构原则

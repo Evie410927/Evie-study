@@ -102,6 +102,10 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
     if not path.is_file():
         return
     content = path.read_text(encoding="utf-8")
+    language_profile = contract.get("languageProfiles", {}).get(relative_path, {})
+    language_code = str(language_profile.get("code", ""))
+    if not language_code:
+        fail(errors, f"{relative_path}: 质量契约缺少语言 profile")
     parser = AppContractParser()
     parser.feed(content)
 
@@ -313,7 +317,7 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         fail(errors, f"{relative_path}: 缺少例句 OCR 图片文件备用按钮 #{ocr_contract['fileButtonId']}")
     if ocr_paste_zone is None or ocr_paste_zone["attrs"].get("contenteditable") != "true":
         fail(errors, f"{relative_path}: 缺少可聚焦的例句图片页内粘贴区 #{ocr_contract['pasteZoneId']}")
-    expected_ocr_languages = "['kor', 'chi_sim']" if "_kr_" in relative_path else "['jpn', 'chi_sim']"
+    expected_ocr_languages = repr(language_profile.get("ocrLanguages", []))
     required_ocr_tokens = (
         f"this.EXAMPLE_OCR_MAX_FILES = {ocr_contract['maximumFilesPerSelection']};",
         f"this.EXAMPLE_OCR_MAX_FILE_SIZE = {ocr_contract['maximumFileSizeMiB']} * 1024 * 1024;",
@@ -391,21 +395,21 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "word": "单词",
         "partOfSpeech": "词性",
         "meaning": "释义",
-        "krMeaning": "韩文释义（仅 JP）",
+        "krMeaning": "韩文释义（JP/EN）",
         "example": "例句",
         "reading": "发音",
         "pronunciationNote": "发音备注",
         "userNote": "说明",
         "similarWords": "相近词汇",
     }:
-        fail(errors, "质量契约：Excel 导出必须包含八个通用字段与 JP 专属韩文释义字段")
+        fail(errors, "质量契约：Excel 导出必须包含八个通用字段与 JP/EN 韩文释义字段")
     if (
         excel_contract.get("defaultSelectedColumns") != ["word", "partOfSpeech", "meaning", "example"]
         or excel_contract.get("jpAdditionalDefaultSelectedColumns") != ["krMeaning"]
         or excel_contract.get("jpMeaningColumns") != "separate-meaning-and-krMeaning"
         or excel_contract.get("minimumSelectedColumns") != 1
     ):
-        fail(errors, "质量契约：KR 必须默认四列，JP 必须额外默认韩文释义独立列，且至少保留一列")
+        fail(errors, "质量契约：KR 必须默认四列，JP/EN 必须额外默认韩文释义独立列，且至少保留一列")
     if (
         excel_import_contract.get("acceptedExtension") != "xlsx"
         or excel_import_contract.get("legacyWithoutStableIdRequiresFirstColumn") != "word"
@@ -429,6 +433,7 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
             fail(errors, f"{relative_path}: Excel 导出按钮必须紧随 Excel 导入按钮")
         if quick_add_button["previous_sibling_id"] != excel_contract["buttonId"]:
             fail(errors, f"{relative_path}: 新增词条按钮必须紧随 Excel 导出按钮")
+    special_language_flag = "isEnglish" if language_code == "en" else "isJapanese"
     required_excel_tokens = (
         'id="excelExportModal"',
         "this.excelExportScope = 'all'",
@@ -445,7 +450,7 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "some(tag => selected.has(",
         "this.excelExportRatings.has(this.normalizeExcelExportRating(word?.rating))",
         "const firstExample = this.getParsedExamples(word)[0]",
-        "isJapanese ? '中文释义' : '中文意思'",
+        f"{special_language_flag} ? '中文释义' : '中文意思'",
         "title: '韩文释义'",
         'id="excelExportKrMeaningOption"',
         "window.showSaveFilePicker",
@@ -476,7 +481,7 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "parseVocabularyXlsxFile(file)",
         "prepareVocabularyExcelImport(rows)",
         "'__EVIE_WORD_ID__'",
-        "if (isJapanese) definitions.push({ key: 'krMeaning', title: '韩文释义' })",
+        f"if ({special_language_flag}) definitions.push({{ key: 'krMeaning', title: '韩文释义' }})",
         "target.krMeaning = value.trim()",
         "旧版文件没有词条标识时，第一列表头必须保持为“单词”",
         "第一行字段名称被修改、重复或顺序不正确",
@@ -493,7 +498,6 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         if token not in content:
             fail(errors, f"{relative_path}: Excel 严格回导缺少实现标记 {token}")
     if resource_contract.get("localIsolation") == "filter-by-current-language":
-        language_code = "kr" if relative_path == "standalone_kr_vocab.html" else "jp"
         required_resource_language_tokens = (
             "this.RESOURCE_DB_VERSION = 3",
             f"this.RESOURCE_LANGUAGE = '{language_code}'",
@@ -668,7 +672,7 @@ def main() -> None:
             print(f"  - {error}")
         raise SystemExit(1)
 
-    print("[CONTRACT][PASS] 架构决策、双端 DOM 和质量门禁配置一致。")
+    print("[CONTRACT][PASS] 架构决策、三端 DOM 和质量门禁配置一致。")
 
 
 if __name__ == "__main__":

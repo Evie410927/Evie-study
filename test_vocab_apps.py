@@ -4,7 +4,8 @@
 ===============================================================================
 单词本自动化测试脚本 (test_vocab_apps.py)
 ===============================================================================
-用途: 对 standalone_kr_vocab.html (韩语) 和 standalone_jp_vocab.html (日语)
+用途: 对 standalone_kr_vocab.html (韩语)、standalone_jp_vocab.html (日语) 和
+     standalone_en_vocab.html (英语)
      进行 UI 布局、Header 按钮点击、DOM 节点、事件绑定、DOM 空安全、筛选联动、卡片复习纵向绝对撑满及全量卡片宽度的自动化断言测试。
 
 触发方式: 当用户输入 "单词本自动化测试" 或 "note auto test" 时自动运行此脚本。
@@ -27,7 +28,14 @@ if hasattr(sys.stdout, 'reconfigure'):
 PROJECT_ROOT = Path(__file__).resolve().parent
 KR_FILE = str(PROJECT_ROOT / "standalone_kr_vocab.html")
 JP_FILE = str(PROJECT_ROOT / "standalone_jp_vocab.html")
+EN_FILE = str(PROJECT_ROOT / "standalone_en_vocab.html")
 SUPABASE_SQL_FILE = str(PROJECT_ROOT / "supabase_vocab_sync.sql")
+
+LANGUAGE_PROFILES = {
+    "韩语": {"code": "kr", "app_class": "KrVocabApp", "ocr": "['kor', 'chi_sim']", "tts": "ko-KR", "kr_meaning": False, "source_label": "韩中例句"},
+    "日语": {"code": "jp", "app_class": "JpVocabApp", "ocr": "['jpn', 'chi_sim']", "tts": "ja-JP", "kr_meaning": True, "source_label": "日中例句"},
+    "英语": {"code": "en", "app_class": "EnVocabApp", "ocr": "['eng', 'chi_sim']", "tts": "en-US", "kr_meaning": True, "source_label": "英中例句"},
+}
 
 class VocabAppTester:
     def __init__(self):
@@ -248,13 +256,14 @@ class VocabAppTester:
         explicit_error = "PGRST205" in content and "supabase_vocab_sync.sql" in content and "云同步失败" in content
         self.assert_true(explicit_error, f"[{lang_name}] 云同步-缺表/断网/鉴权失败显式提示", "云端异常仍可能被误报为已经同步成功")
 
-        lang_code = "kr" if lang_name == "韩语" else "jp"
-        other_lang = "jp" if lang_code == "kr" else "kr"
-        storage_isolation = f"k.startsWith('evie_{lang_code}_')" in content and f"k.startsWith('evie_{other_lang}_')" not in content
-        self.assert_true(storage_isolation, f"[{lang_name}] 本地存储-KR/JP 清理范围隔离", "当前页面可能误删另一语言页面的 localStorage 数据")
+        profile = LANGUAGE_PROFILES[lang_name]
+        lang_code = profile["code"]
+        other_langs = {"kr", "jp", "en"} - {lang_code}
+        storage_isolation = f"k.startsWith('evie_{lang_code}_')" in content and all(f"k.startsWith('evie_{other}_')" not in content for other in other_langs)
+        self.assert_true(storage_isolation, f"[{lang_name}] 本地存储-KR/JP/EN 清理范围隔离", "当前页面可能误删另一语言页面的 localStorage 数据")
 
-        mirrored_mixin = f"Object.assign({'Kr' if lang_code == 'kr' else 'Jp'}VocabApp.prototype, createSupabaseSyncMethods('{lang_code}'))" in content
-        self.assert_true(mirrored_mixin, f"[{lang_name}] 云同步-语言隔离且 KR/JP 共用镜像同步引擎", "同步引擎未正确挂载到当前语言应用")
+        mirrored_mixin = f"Object.assign({profile['app_class']}.prototype, createSupabaseSyncMethods('{lang_code}'))" in content
+        self.assert_true(mirrored_mixin, f"[{lang_name}] 云同步-语言隔离且三端共用镜像同步引擎", "同步引擎未正确挂载到当前语言应用")
 
         btn_theme_toggle = bool(re.search(r'id="themeToggleBtn"[^>]*onclick="[^"]*toggleTheme', content))
         self.assert_true(btn_theme_toggle, f"[{lang_name}] Header-🌙/☀️主题切换按钮兜底点击", "themeToggleBtn 缺少行内 toggleTheme 兜底绑定")
@@ -292,8 +301,8 @@ class VocabAppTester:
             "new Set(['word', 'partOfSpeech', 'meaning', 'krMeaning', 'example', 'reading', 'pronunciationNote', 'userNote', 'similarWords'])",
             "this.excelExportSelectedColumns.size === 0", "请至少选择一个导出列",
             "const firstExample = this.getParsedExamples(word)[0]",
-            "isJapanese ? '中文释义' : '中文意思'", "title: '韩文释义'",
-            "isJapanese ? '日中例句' : '韩中例句'",
+            f"{'isEnglish' if lang_code == 'en' else 'isJapanese'} ? '中文释义' : '中文意思'", "title: '韩文释义'",
+            f"{'isEnglish' if lang_code == 'en' else 'isJapanese'} ? '{'英中例句' if lang_code == 'en' else '日中例句'}' : '韩中例句'",
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             "window.showSaveFilePicker", "await fileHandle.createWritable()",
             "浏览器默认下载位置",
@@ -315,7 +324,7 @@ class VocabAppTester:
             "importVocabularyExcelFile(event)", "readVocabularyXlsxEntries(file)",
             "parseVocabularyWorksheetRows(sheetXml, sharedStringsXml = '')", "prepareVocabularyExcelImport(rows)",
             "const stableIdMarker = '__EVIE_WORD_ID__'", "旧版文件没有词条标识时，第一列表头必须保持为“单词”",
-            "if (isJapanese) definitions.push({ key: 'krMeaning', title: '韩文释义' })", "target.krMeaning = value.trim()",
+            f"if ({'isEnglish' if lang_code == 'en' else 'isJapanese'}) definitions.push({{ key: 'krMeaning', title: '韩文释义' }})", "target.krMeaning = value.trim()",
             "第一行字段名称被修改、重复或顺序不正确", "this.saveLocalVersionUndoSnapshot('Excel 导入')",
             "this.markPendingCloudChanges(plan.changedIds, plan.changedAt, 'user', plan.changedFieldsById)",
             "await this.confirmLastSaveDataDurableFallback()", "await this.discardCloudSyncUndoSnapshot(snapshotId)",
@@ -939,7 +948,7 @@ class VocabAppTester:
 
         self.assert_true(cards_examples_non_empty, f"[{lang_name}] 数据集-全量卡片 100% 包含例句与翻译断言", "存在未包含例句的硬编码卡片数据")
 
-        expected_ocr_languages = "['kor', 'chi_sim']" if lang_name == "韩语" else "['jpn', 'chi_sim']"
+        expected_ocr_languages = profile["ocr"]
         example_image_ocr = all(token in content for token in (
             'id="exampleImageOcrBtn"',
             'id="exampleImageFileBtn"',
@@ -1058,7 +1067,7 @@ class VocabAppTester:
 
         taxonomy_data_valid = True
         taxonomy_dataset_count = 0
-        for taxonomy_match in re.finditer(r'(?:const samples|var fallbackWords|window\.JP_NOTE_ADDITIONS) = (\[.*?\]);', content, re.DOTALL):
+        for taxonomy_match in re.finditer(r'(?:const samples|var fallbackWords|window\.(?:JP|EN)_NOTE_ADDITIONS) = (\[.*?\]);', content, re.DOTALL):
             try:
                 taxonomy_cards = json.loads(taxonomy_match.group(1), strict=False)
                 taxonomy_dataset_count += 1
@@ -1074,7 +1083,7 @@ class VocabAppTester:
                     taxonomy_data_valid = False
             except Exception:
                 taxonomy_data_valid = False
-        expected_taxonomy_datasets = 3 if lang_name == '日语' else 2
+        expected_taxonomy_datasets = 3 if profile["kr_meaning"] else 2
         taxonomy_data_valid = taxonomy_data_valid and taxonomy_dataset_count == expected_taxonomy_datasets
         self.assert_true(taxonomy_data_valid, f"[{lang_name}] 数据迁移-主数据与失效保护数据全量具备独立词性且 Tag 不重复词性", "samples、fallbackWords 或追加数据中仍有首个 Tag 未迁入 partOfSpeech")
 
@@ -1799,7 +1808,7 @@ class VocabAppTester:
         list_reading_pos = content.find('${w.reading ? `<span class="word-reading">', list_pronunciation_row_start, list_pronunciation_row_end)
         list_meaning_pos = content.find('<div class="word-meaning">', list_pronunciation_row_end)
         jp_badge_stays_in_title = True
-        if lang_name == '日语':
+        if profile["kr_meaning"]:
             jp_badge_pos = content.find('${w.krMeaning ? `<span class="kr-meaning-badge">', list_title_start, list_pronunciation_row_start)
             jp_badge_stays_in_title = list_title_start < jp_badge_pos < list_actions_start
         list_pronunciation_dedicated_row = (
@@ -2654,7 +2663,7 @@ class VocabAppTester:
         # ---------------------------------------------------------------------
         # 测试点 54: 入口初始化 window.app 与 window.vocabApp 健全挂载防护
         # ---------------------------------------------------------------------
-        expected_app_class = 'JpVocabApp' if lang_name == '日语' else 'KrVocabApp'
+        expected_app_class = profile["app_class"]
         app_mount_ok = f'window.app = new {expected_app_class}()' in content and 'window.vocabApp = window.app' in content
         self.assert_true(app_mount_ok, f"[{lang_name}] 逻辑-入口 DOMContentLoaded 事件中 window.app 与 window.vocabApp 双重挂载防护", "缺少 window.vocabApp = window.app 挂载，会导致以 vocabApp 调用的函数报错")
 
@@ -2777,12 +2786,14 @@ class VocabAppTester:
         # ---------------------------------------------------------------------
         # 触发语言专属特有检测点
         # ---------------------------------------------------------------------
-        if lang_name == "日语":
-            self.test_jp_specific(content)
+        if profile["kr_meaning"]:
+            self.test_kr_meaning_specific(content, lang_name)
 
-    def test_jp_specific(self, content):
+    def test_kr_meaning_specific(self, content, lang_name):
+        profile = LANGUAGE_PROFILES[lang_name]
+        language_label = f"{lang_name}专属"
         print("\n  --------------------------------------------------")
-        print("  >>> [日语专属特有测试项] 针对 JP 特有韩文对应表达 (krMeaning) 进行深度检测...")
+        print(f"  >>> [{language_label}特有测试项] 针对韩文对应表达 (krMeaning) 进行深度检测...")
         print("  --------------------------------------------------")
 
         # JP 测试点 1: CSS 包含 .kr-badge 专属韩文释义徽章样式
@@ -2819,8 +2830,8 @@ class VocabAppTester:
         self.assert_true(jp_kr_meaning_complete, "[日语专属] 数据集-全量日语样本卡片 100% 覆盖 krMeaning 韩文对应表达", "存在未包含 krMeaning 韩文对应表达的硬编码日语卡片")
 
         # JP 测试点 6: 日语语音发音 (speakWord) 正确配置 utterance.lang = 'ja-JP'
-        has_ja_jp_tts = "utterance.lang = 'ja-JP';" in content
-        self.assert_true(has_ja_jp_tts, "[日语专属] 语音-speakWord 发音引擎语言设置为 ja-JP", "utterance.lang 未设置为 ja-JP，导致日语发音引擎失效或读错")
+        has_expected_tts = f"utterance.lang = '{profile['tts']}';" in content
+        self.assert_true(has_expected_tts, f"[{language_label}] 语音-speakWord 发音引擎语言设置为 {profile['tts']}", f"utterance.lang 未设置为 {profile['tts']}，导致发音引擎失效或读错")
 
         # JP 测试点 7: 编辑弹窗可回填并保存韩文对应释义
         editable_kr_meaning = all(token in content for token in (
@@ -2845,7 +2856,8 @@ class VocabAppTester:
             'w.krMeaning.toLowerCase().includes(q)',
             'matchMeaning || matchKrMeaning',
         ))
-        search_hint_mentions_korean = 'placeholder="搜索日语单词、假名、中文或韩文释义..."' in content
+        expected_hint = '搜索日语单词、假名、中文或韩文释义...' if lang_name == '日语' else '搜索英语单词、音标、中文或韩文释义...'
+        search_hint_mentions_korean = f'placeholder="{expected_hint}"' in content
         self.assert_true(
             searches_kr_meaning and search_hint_mentions_korean,
             "[日语专属] 主搜索-支持按 krMeaning 韩文释义筛选日语卡片",
@@ -2860,8 +2872,10 @@ class VocabAppTester:
 
         driver = None
         browser_profile = None
-        lang_code = "kr" if lang_name == "韩语" else "jp"
-        other_lang = "jp" if lang_code == "kr" else "kr"
+        profile = LANGUAGE_PROFILES[lang_name]
+        lang_code = profile["code"]
+        other_lang = next(iter({"kr", "jp", "en"} - {lang_code}))
+        has_kr_meaning = bool(profile["kr_meaning"])
         try:
             from selenium import webdriver
             from selenium.webdriver.chrome.options import Options
@@ -3065,17 +3079,17 @@ class VocabAppTester:
                     const saveLocationControlHidden = document.getElementById('excelExportChooseLocation') === null
                       && document.querySelector('.excel-export-save-location') === null;
                     const columnInputs = Array.from(document.querySelectorAll('input[name="excelExportColumn"]'));
-                    const isJapanese = app.RESOURCE_LANGUAGE === 'jp';
-                    const allColumnKeys = isJapanese
+                    const hasKrMeaning = app.RESOURCE_LANGUAGE === 'jp' || app.RESOURCE_LANGUAGE === 'en';
+                    const allColumnKeys = hasKrMeaning
                       ? ['word', 'partOfSpeech', 'meaning', 'krMeaning', 'example', 'reading', 'pronunciationNote', 'userNote', 'similarWords']
                       : ['word', 'partOfSpeech', 'meaning', 'example', 'reading', 'pronunciationNote', 'userNote', 'similarWords'];
                     const visibleColumnInputs = columnInputs.filter(input => !input.closest('label')?.hidden);
                     const columnCount = visibleColumnInputs.length;
-                    const expectedDefaults = isJapanese ? 'word,partOfSpeech,meaning,krMeaning,example' : 'word,partOfSpeech,meaning,example';
+                    const expectedDefaults = hasKrMeaning ? 'word,partOfSpeech,meaning,krMeaning,example' : 'word,partOfSpeech,meaning,example';
                     const defaultColumnSelection = visibleColumnInputs.filter(input => input.checked).map(input => input.value).join(',') === expectedDefaults
                       && [...app.excelExportSelectedColumns].join(',') === expectedDefaults;
-                    const languageColumnVisibility = document.getElementById('excelExportKrMeaningOption')?.hidden === !isJapanese
-                      && document.getElementById('excelExportMeaningLabel')?.textContent === (isJapanese ? '中文释义' : '中文意思');
+                    const languageColumnVisibility = document.getElementById('excelExportKrMeaningOption')?.hidden === !hasKrMeaning
+                      && document.getElementById('excelExportMeaningLabel')?.textContent === (hasKrMeaning ? '中文释义' : '中文意思');
                     app.excelExportScope = 'all';
                     const allCount = app.getExcelExportWords().length;
                     app.excelExportScope = 'learning';
@@ -3101,7 +3115,7 @@ class VocabAppTester:
                       input.checked = false;
                       input.dispatchEvent(new Event('change', {bubbles:true}));
                     });
-                    const defaultColumnsCanBeUnchecked = [...app.excelExportSelectedColumns].join(',') === (isJapanese ? 'word,meaning,krMeaning' : 'word,meaning');
+                    const defaultColumnsCanBeUnchecked = [...app.excelExportSelectedColumns].join(',') === (hasKrMeaning ? 'word,meaning,krMeaning' : 'word,meaning');
                     const customColumnsBlob = app.createVocabularyXlsxBlob([fixtures[0]]);
                     const customColumnsBytes = Array.from(new Uint8Array(await customColumnsBlob.arrayBuffer()));
                     allColumnKeys.forEach(key => app.setExcelExportColumn(key, false));
@@ -3170,9 +3184,9 @@ class VocabAppTester:
                     and '中文甲' in sheet_xml
                     and '한국어 뜻 A' in sheet_xml
                     and '中文甲\n한국어 뜻 A' not in sheet_xml
-                ) if lang_code == 'jp' else ('中文甲' in sheet_xml and '한국어 뜻 A' not in sheet_xml and '韩文释义' not in sheet_xml)
+                ) if has_kr_meaning else ('中文甲' in sheet_xml and '한국어 뜻 A' not in sheet_xml and '韩文释义' not in sheet_xml)
                 header_ok = all(title in sheet_xml for title in (
-                    ('单词', '词性', '中文释义', '韩文释义', '日中例句') if lang_code == 'jp'
+                    ('单词', '词性', '中文释义', '韩文释义', profile['source_label']) if has_kr_meaning
                     else ('单词', '词性', '中文意思', '韩中例句')
                 ))
                 excel_xlsx_valid = bool(
@@ -3183,21 +3197,21 @@ class VocabAppTester:
                     and '第一组原句甲\n第一组翻译甲' in sheet_xml
                     and '第二组原句甲' not in sheet_xml
                     and not any(title in sheet_xml for title in ('发音备注', '说明', '相近词汇'))
-                    and (('<autoFilter ref="A1:E2"/>' in sheet_xml) if lang_code == 'jp' else ('<autoFilter ref="A1:D2"/>' in sheet_xml))
+                    and (('<autoFilter ref="A1:E2"/>' in sheet_xml) if has_kr_meaning else ('<autoFilter ref="A1:D2"/>' in sheet_xml))
                     and '<b/>' in styles_xml and 'fgColor rgb="FFD946EF"' in styles_xml
                     and 'wrapText="1"' in styles_xml
                 )
                 custom_columns_bytes = bytes(excel_export_result.get('customColumnsBytes') or [])
                 with zipfile.ZipFile(io.BytesIO(custom_columns_bytes), 'r') as workbook_zip:
                     custom_columns_sheet_xml = workbook_zip.read('xl/worksheets/sheet1.xml').decode('utf-8')
-                custom_meaning_title = '中文释义' if lang_code == 'jp' else '中文意思'
+                custom_meaning_title = '中文释义' if has_kr_meaning else '中文意思'
                 excel_custom_columns_valid = bool(
                     '单词' in custom_columns_sheet_xml
                     and custom_meaning_title in custom_columns_sheet_xml
-                    and (('韩文释义' in custom_columns_sheet_xml and '한국어 뜻 A' in custom_columns_sheet_xml) if lang_code == 'jp' else '韩文释义' not in custom_columns_sheet_xml)
+                    and (('韩文释义' in custom_columns_sheet_xml and '한국어 뜻 A' in custom_columns_sheet_xml) if has_kr_meaning else '韩文释义' not in custom_columns_sheet_xml)
                     and '词性' not in custom_columns_sheet_xml
-                    and ('日中例句' if lang_code == 'jp' else '韩中例句') not in custom_columns_sheet_xml
-                    and (('<autoFilter ref="A1:C2"/>' in custom_columns_sheet_xml) if lang_code == 'jp' else ('<autoFilter ref="A1:B2"/>' in custom_columns_sheet_xml))
+                    and profile['source_label'] not in custom_columns_sheet_xml
+                    and (('<autoFilter ref="A1:C2"/>' in custom_columns_sheet_xml) if has_kr_meaning else ('<autoFilter ref="A1:B2"/>' in custom_columns_sheet_xml))
                 )
                 all_columns_bytes = bytes(excel_export_result.get('allColumnsBytes') or [])
                 with zipfile.ZipFile(io.BytesIO(all_columns_bytes), 'r') as workbook_zip:
@@ -3214,7 +3228,7 @@ class VocabAppTester:
                     and '不应导出的关联词备注乙' not in all_columns_sheet_xml
                     and '不应导出的关联词说明乙' not in all_columns_sheet_xml
                     and '第一组原句乙' not in all_columns_sheet_xml
-                    and (('<autoFilter ref="A1:I2"/>' in all_columns_sheet_xml) if lang_code == 'jp' else ('<autoFilter ref="A1:H2"/>' in all_columns_sheet_xml))
+                    and (('<autoFilter ref="A1:I2"/>' in all_columns_sheet_xml) if has_kr_meaning else ('<autoFilter ref="A1:H2"/>' in all_columns_sheet_xml))
                 )
                 deflated_buffer = io.BytesIO()
                 with zipfile.ZipFile(io.BytesIO(all_columns_bytes), 'r') as source_zip:
@@ -3240,12 +3254,12 @@ class VocabAppTester:
                     and excel_export_result.get('tagButtonCount') == 3
                     and excel_export_result.get('ratingButtonCount') == 6
                     and excel_export_result.get('saveLocationControlHidden')
-                    and excel_export_result.get('columnCount') == (9 if lang_code == 'jp' else 8)
+                    and excel_export_result.get('columnCount') == (9 if has_kr_meaning else 8)
                     and excel_export_result.get('defaultColumnSelection')
                     and excel_export_result.get('languageColumnVisibility')
                     and excel_export_result.get('defaultColumnsCanBeUnchecked')
                     and excel_export_result.get('zeroColumnsBlocked')
-                    and f"{9 if lang_code == 'jp' else 8} 列" in str(excel_export_result.get('optionalColumnSummary', ''))
+                    and f"{9 if has_kr_meaning else 8} 列" in str(excel_export_result.get('optionalColumnSummary', ''))
                     and excel_export_result.get('allCount') == 4
                     and excel_export_result.get('learningCount') == 2
                     and excel_export_result.get('masteredCount') == 2
@@ -3305,14 +3319,15 @@ class VocabAppTester:
                     app.savePendingCloudChanges({});
                     app.refreshWordFingerprints();
                     await DurableStorage.setItem(historyKey, []);
-                    app.excelExportSelectedColumns = new Set(app.RESOURCE_LANGUAGE === 'jp'
+                    const hasKrMeaning = app.RESOURCE_LANGUAGE === 'jp' || app.RESOURCE_LANGUAGE === 'en';
+                    app.excelExportSelectedColumns = new Set(hasKrMeaning
                       ? ['word','partOfSpeech','meaning','krMeaning','example','reading','pronunciationNote','userNote','similarWords']
                       : ['word','partOfSpeech','meaning','example','reading','pronunciationNote','userNote','similarWords']);
                     const sourceBlob = app.createVocabularyXlsxBlob([app.words[0], app.words[1]]);
                     const sourceEntries = await app.readVocabularyXlsxEntries(sourceBlob);
                     const sourceSheet = new TextDecoder('utf-8').decode(sourceEntries.get('xl/worksheets/sheet1.xml'));
                     const hiddenStableIdPresent = sourceSheet.includes('__EVIE_WORD_ID__') && sourceSheet.includes('hidden="1"') && sourceSheet.includes('roundtrip-a');
-                    const separateMeaningColumns = app.RESOURCE_LANGUAGE === 'jp'
+                    const separateMeaningColumns = hasKrMeaning
                       ? sourceSheet.includes('中文释义')
                         && sourceSheet.includes('韩文释义')
                         && sourceSheet.includes('旧释义甲')
@@ -3326,7 +3341,7 @@ class VocabAppTester:
                     ]);
                     const customSubsetWithoutWordAccepted = subsetWithoutWordPlan.changedIds.includes('roundtrip-a')
                       && subsetWithoutWordPlan.words.find(word => word.id === 'roundtrip-a')?.meaning === 'subset-meaning-update';
-                    const independentKrMeaningImport = app.RESOURCE_LANGUAGE !== 'jp' || (() => {
+                    const independentKrMeaningImport = !hasKrMeaning || (() => {
                       const plan = app.prepareVocabularyExcelImport([
                         ['韩文释义', '__EVIE_WORD_ID__'],
                         ['독립 수정 뜻', 'roundtrip-a']
@@ -3389,7 +3404,7 @@ class VocabAppTester:
                       && importedA?.reading === '[新读音甲]'
                       && importedA?.pronunciationNote === '新发音备注甲'
                       && importedA?.userNote === '新说明甲'
-                      && (app.RESOURCE_LANGUAGE !== 'jp' || importedA?.krMeaning === '새 뜻 갑')
+                      && (!hasKrMeaning || importedA?.krMeaning === '새 뜻 갑')
                       && importedPairs.length === 2
                       && importedPairs[0]?.example === '导入第一例句甲'
                       && importedPairs[0]?.trans === '导入第一翻译甲'
@@ -3399,7 +3414,7 @@ class VocabAppTester:
                       && !importedC?.manualSimilarWordIds?.includes('roundtrip-a');
                     const pendingFieldsTracked = pendingAfterImport['roundtrip-a']?.fields?.includes('word')
                       && pendingAfterImport['roundtrip-a']?.fields?.includes('meaning')
-                      && (app.RESOURCE_LANGUAGE !== 'jp' || pendingAfterImport['roundtrip-a']?.fields?.includes('krMeaning'))
+                      && (!hasKrMeaning || pendingAfterImport['roundtrip-a']?.fields?.includes('krMeaning'))
                       && pendingAfterImport['roundtrip-a']?.fields?.includes('examples')
                       && pendingAfterImport['roundtrip-c']?.fields?.includes('manualSimilarWordIds');
                     const importSnapshotSaved = historyAfterImport.length === 1
@@ -4503,7 +4518,7 @@ class VocabAppTester:
                   searchTerm: app.searchTerm,
                   currentPage: app.currentPage
                 };
-                const prefix = originalWords[0] && String(originalWords[0].id).startsWith('jp_') ? 'jp' : 'kr';
+                const prefix = app.RESOURCE_LANGUAGE;
                 const targetId = prefix + '_inline_existing_target';
                 try {
                   app.words = [
@@ -4732,7 +4747,7 @@ class VocabAppTester:
                 window.app.cloudAuthRequest = window.__originalCloudAuthRequest;
                 return {
                   requested: !!probe && probe.path.startsWith('signup?redirect_to=') && probe.body.email === 'signup-test@example.com',
-                  redirectCorrect: !!probe && decodeURIComponent(probe.path.split('redirect_to=')[1] || '').includes('evie410927.github.io/Evie-study/standalone_' + (window.app.words[0] && String(window.app.words[0].id).startsWith('jp_') ? 'jp' : 'kr') + '_vocab.html'),
+                  redirectCorrect: !!probe && decodeURIComponent(probe.path.split('redirect_to=')[1] || '').includes('evie410927.github.io/Evie-study/standalone_' + window.app.RESOURCE_LANGUAGE + '_vocab.html'),
                   statusVisible: !!status && status.style.display === 'block' && status.textContent.includes('注册请求已提交'),
                   buttonRestored: !!button && !button.disabled && button.textContent === '首次注册'
                 };
@@ -4807,7 +4822,7 @@ class VocabAppTester:
                 const originalPending = app.getPendingCloudChanges();
                 const migrationKey = app.CLOUD_FIELD_PENDING_MIGRATION_KEY;
                 const originalMigration = migrationKey ? SafeStorage.getItem(migrationKey) : null;
-                const prefix = originalWords[0] && String(originalWords[0].id).startsWith('jp_') ? 'jp' : 'kr';
+                const prefix = app.RESOURCE_LANGUAGE;
                 const id = prefix + '_pending_rebuild';
                 try {
                   app.words = [{id, word:'本地改名', rating:4, createdAt:10, userEditedAt:400, updatedAt:500, fieldUpdatedAt:{word:400, rating:500}}];
@@ -4838,7 +4853,7 @@ class VocabAppTester:
                 const app = window.app;
                 const originalWords = app.words;
                 const originalPending = app.getPendingCloudChanges();
-                const prefix = originalWords[0] && String(originalWords[0].id).startsWith('jp_') ? 'jp' : 'kr';
+                const prefix = app.RESOURCE_LANGUAGE;
                 const target = prefix === 'kr' ? originalWords.find(word => word.word === '둥그라미') : originalWords.find(word => word && word.id);
                 if (!target) return {targetFound:false};
                 const originalName = target.word;
@@ -4880,7 +4895,7 @@ class VocabAppTester:
                 const originalDeleted = app.getDeletedRecords();
                 const originalPending = app.getPendingCloudChanges();
                 const originalBaseline = SafeStorage.getItem(app.CLOUD_BASE_REVISION_KEY);
-                const prefix = originalWords[0] && String(originalWords[0].id).startsWith('jp_') ? 'jp' : 'kr';
+                const prefix = app.RESOURCE_LANGUAGE;
                 try {
                   app.words = [
                     {id: prefix + '_rating', word:'빼돌리다', meaning:'手机旧释义', rating:4, mastered:false, tags:[], updatedAt:400},
@@ -4998,7 +5013,7 @@ class VocabAppTester:
                   syncResourceLibraryWithSupabase:app.syncResourceLibraryWithSupabase,
                   showToast:app.showToast
                 };
-                const prefix = originalWords[0] && String(originalWords[0].id).startsWith('jp_') ? 'jp' : 'kr';
+                const prefix = app.RESOURCE_LANGUAGE;
                 const id = prefix + '_strict_flow';
                 const newId = prefix + '_strict_new_word';
                 (async () => {
@@ -5132,7 +5147,7 @@ class VocabAppTester:
                   syncResourceLibraryWithSupabase:app.syncResourceLibraryWithSupabase,
                   showToast:app.showToast
                 };
-                const prefix = originalWords[0] && String(originalWords[0].id).startsWith('jp_') ? 'jp' : 'kr';
+                const prefix = app.RESOURCE_LANGUAGE;
                 const sharedId = prefix + '_direction_shared';
                 const localOnlyId = prefix + '_direction_local_only';
                 const localUnchangedId = prefix + '_direction_local_unchanged';
@@ -5404,7 +5419,7 @@ class VocabAppTester:
                 const originalBaseline = SafeStorage.getItem(app.CLOUD_BASE_REVISION_KEY);
                 const originalLocalSnapshotMeta = SafeStorage.getItem(app.LOCAL_SNAPSHOT_META_KEY);
                 const originalSetItem = Storage.prototype.setItem;
-                const prefix = originalWords[0] && String(originalWords[0].id).startsWith('jp_') ? 'jp' : 'kr';
+                const prefix = app.RESOURCE_LANGUAGE;
                 const fallbackId = prefix + '_mobile_indexeddb_fallback';
                 const staleId = prefix + '_mobile_stale_local';
                 (async () => {
@@ -5509,7 +5524,7 @@ class VocabAppTester:
                   upsertCloudRows:app.upsertCloudRows,
                   upsertCloudMeta:app.upsertCloudMeta
                 };
-                const prefix = originalWords[0] && String(originalWords[0].id).startsWith('jp_') ? 'jp' : 'kr';
+                const prefix = app.RESOURCE_LANGUAGE;
                 const cloudRows = [
                   {word_id:'__sync_meta__', updated_at:5000, deleted_at:null, payload:{schema:1, revision:8, updatedBy:'pagination-test'}},
                   ...Array.from({length:1053}, (_, index) => ({
@@ -7361,25 +7376,38 @@ class VocabAppTester:
                 const ocrButton = document.getElementById('exampleImageOcrBtn');
                 const ocrInput = document.getElementById('exampleImageOcrInput');
                 const ocrStatus = document.getElementById('exampleImageOcrStatus');
-                const expectedLanguages = app.RESOURCE_LANGUAGE === 'kr' ? ['kor', 'chi_sim'] : ['jpn', 'chi_sim'];
+                const expectedLanguages = app.RESOURCE_LANGUAGE === 'kr'
+                  ? ['kor', 'chi_sim']
+                  : (app.RESOURCE_LANGUAGE === 'en' ? ['eng', 'chi_sim'] : ['jpn', 'chi_sim']);
                 const firstText = app.RESOURCE_LANGUAGE === 'kr'
                   ? `목이 칼칼할 때는 따뜻한 물에 꿀을 타서 마시는 게 직방이야.\n嗓子发干发痒时，喝点加了蜂蜜的温水最管用。\n스트레스가 쌓이면 한 시간쯤 걷는 게 나한테는 직방이더라.\n压力一大，走上一个小时对我来说最有效。\n앱을 다시 설치했더니 오류가 직방으로 해결됐어.\n重新安装应用后，问题一下就解决了。`
-                  : `喉がいがらっぽい時は、温かい蜂蜜湯が一番効く。\n嗓子发干发痒时，温热的蜂蜜水最有效。\nアプリを入れ直したら、エラーがすぐに直った。\n重新安装应用后，错误很快就解决了。`;
+                  : (app.RESOURCE_LANGUAGE === 'en'
+                    ? `Warm honey water works well when my throat feels dry.\n嗓子发干时，温热的蜂蜜水很管用。\nReinstalling the app fixed the error immediately.\n重新安装应用后，错误很快就解决了。`
+                    : `喉がいがらっぽい時は、温かい蜂蜜湯が一番効く。\n嗓子发干发痒时，温热的蜂蜜水最有效。\nアプリを入れ直したら、エラーがすぐに直った。\n重新安装应用后，错误很快就解决了。`);
                 const secondText = app.RESOURCE_LANGUAGE === 'kr'
                   ? `이 방법이 통증 완화에 직방이다.\n这个方法缓解疼痛特别有效。`
-                  : `この方法は痛みを和らげるのに効果てきめんだ。\n这个方法缓解疼痛很有效。`;
+                  : (app.RESOURCE_LANGUAGE === 'en'
+                    ? `This method is effective for relieving pain.\n这个方法缓解疼痛很有效。`
+                    : `この方法は痛みを和らげるのに効果てきめんだ。\n这个方法缓解疼痛很有效。`);
                 const expectedFirstCount = app.RESOURCE_LANGUAGE === 'kr' ? 3 : 2;
                 const parsedFirst = app.parseExampleOcrText(firstText);
                 const mergedText = app.RESOURCE_LANGUAGE === 'kr'
                   ? `연인한테 돈을 계속 받아 쓰면서 등골을 빼먹는 건 너무하잖아. 一直向恋人要钱花，简直是在榨取对方的钱财，这也太过分了吧。`
-                  : `恋人からずっとお金をもらって、相手を食い物にするなんてひどすぎるよ。 一直向恋人要钱花，简直是在榨取对方的钱财，这也太过分了吧。`;
+                  : (app.RESOURCE_LANGUAGE === 'en'
+                    ? `It is wrong to keep taking money from your partner. 一直向恋人要钱花，这样做太过分了。`
+                    : `恋人からずっとお金をもらって、相手を食い物にするなんてひどすぎるよ。 一直向恋人要钱花，简直是在榨取对方的钱财，这也太过分了吧。`);
                 const parsedMerged = app.parseExampleOcrText(mergedText);
                 const expectedMergedSource = app.RESOURCE_LANGUAGE === 'kr'
                   ? '연인한테 돈을 계속 받아 쓰면서 등골을 빼먹는 건 너무하잖아.'
-                  : '恋人からずっとお金をもらって、相手を食い物にするなんてひどすぎるよ。';
+                  : (app.RESOURCE_LANGUAGE === 'en'
+                    ? 'It is wrong to keep taking money from your partner.'
+                    : '恋人からずっとお金をもらって、相手を食い物にするなんてひどすぎるよ。');
+                const expectedMergedTranslation = app.RESOURCE_LANGUAGE === 'en'
+                  ? '一直向恋人要钱花，这样做太过分了。'
+                  : '一直向恋人要钱花，简直是在榨取对方的钱财，这也太过分了吧。';
                 const mergedUserReportRecovered = parsedMerged.length === 1
                   && parsedMerged[0]?.example === expectedMergedSource
-                  && parsedMerged[0]?.trans === '一直向恋人要钱花，简直是在榨取对方的钱财，这也太过分了吧。';
+                  && parsedMerged[0]?.trans === expectedMergedTranslation;
                 const partialRow = app.addExamplePairRow(null, false);
                 partialRow.querySelector('.example-source-input').value = '用户已经输入的原句';
                 partialRow.querySelector('.example-translation-input').value = '';
@@ -7488,7 +7516,9 @@ class VocabAppTester:
                     app.prepareExampleOcrImage = async file => file === inputFile ? preparedSource : file;
                     const fallbackText = app.RESOURCE_LANGUAGE === 'kr'
                       ? `연인한테 돈을 계속 받아 쓰면서 등골을 빼먹는 건 너무하잖아.\n一直向恋人要钱花，简直是在榨取对方的钱财，这也太过分了吧。`
-                      : `恋人からずっとお金をもらって、相手を食い物にするなんてひどすぎるよ。\n一直向恋人要钱花，简直是在榨取对方的钱财，这也太过分了吧。`;
+                      : (app.RESOURCE_LANGUAGE === 'en'
+                        ? `It is wrong to keep taking money from your partner.\n一直向恋人要钱花，这样做太过分了。`
+                        : `恋人からずっとお金をもらって、相手を食い物にするなんてひどすぎるよ。\n一直向恋人要钱花，简直是在榨取对方的钱财，这也太过分了吧。`);
                     const worker = {
                       setParameters: async parameters => { capturedParameters = parameters; },
                       recognize: async source => {
@@ -7503,8 +7533,11 @@ class VocabAppTester:
                     });
                     const handled = await app.handleExampleOcrFiles([inputFile]);
                     const firstRow = document.querySelector('#examplePairsEditor .example-pair-row');
+                    const expectedFallbackTranslation = app.RESOURCE_LANGUAGE === 'en'
+                      ? '一直向恋人要钱花，这样做太过分了。'
+                      : '一直向恋人要钱花，简直是在榨取对方的钱财，这也太过分了吧。';
                     const fallbackInserted = firstRow?.querySelector('.example-source-input')?.value.length > 0
-                      && firstRow?.querySelector('.example-translation-input')?.value === '一直向恋人要钱花，简直是在榨取对方的钱财，这也太过分了吧。';
+                      && firstRow?.querySelector('.example-translation-input')?.value === expectedFallbackTranslation;
                     done({
                       lowResolutionUpscaled,
                       recognitionParametersApplied: capturedParameters?.tessedit_pageseg_mode === '6'
@@ -7540,15 +7573,16 @@ class VocabAppTester:
                 (async () => {
                   const app = window.app;
                   const isKr = app.RESOURCE_LANGUAGE === 'kr';
+                  const isEn = app.RESOURCE_LANGUAGE === 'en';
                   const sourceOne = isKr
                     ? '친구한테 계속 얹혀살 수는 없어서 일자리를 알아보기 시작했어.'
-                    : '友達にずっと頼って暮らすわけにはいかないから、仕事を探し始めた。';
+                    : (isEn ? 'I cannot keep relying on my friend, so I started looking for work.' : '友達にずっと頼って暮らすわけにはいかないから、仕事を探し始めた。');
                   const wrongSourceOne = isKr
                     ? '친구한테 계속 없혀살 수는 없어서 일자리를 알아보기 시작했어.'
-                    : '有達にずっと頼って暮らすわけにはいかないから、仕事を探し始めた。';
+                    : (isEn ? 'I cannot keep re1ying on my friend, so I started looking for work.' : '有達にずっと頼って暮らすわけにはいかないから、仕事を探し始めた。');
                   const sourceTwo = isKr
                     ? '내가 너한테 얹혀살겠다는 것도 아닌데 왜 그렇게 걱정해?'
-                    : '君に養ってもらうつもりでもないのに、どうしてそんなに心配するの？';
+                    : (isEn ? 'I am not asking you to support me, so why are you so worried?' : '君に養ってもらうつもりでもないのに、どうしてそんなに心配するの？');
                   const correctTransOne = '我不能一直靠朋友接济，所以开始找工作了。';
                   const correctTransTwo = '我又不是要靠你养着，你干吗那么担心？';
                   const wrongTransOne = '我不能一直靠朋友接济，所以开始找工人了。';
@@ -7591,7 +7625,7 @@ class VocabAppTester:
                       if (sourceCalls === 2) return {data:{text:sourceTwo, confidence:93}};
                       const isolatedWrongSourceTwo = isKr
                         ? '내가 너한테 얹혀살겠다는 것도 아닌데 왜 그렇게 걱정헤?'
-                        : '君に養ってもらうつもりでもないのに、どうしてそんなに心配するの?';
+                        : (isEn ? 'I am not asking you to supp0rt me, so why are you so worried?' : '君に養ってもらうつもりでもないのに、どうしてそんなに心配するの?');
                       return {data:{text:isolatedWrongSourceTwo, confidence:85}};
                     }
                   };
@@ -7615,19 +7649,19 @@ class VocabAppTester:
                     );
                     const wordInput = document.getElementById('inputWord');
                     const previousWordValue = wordInput?.value || '';
-                    const anchorWord = isKr ? '얹혀살다' : '支える';
+                    const anchorWord = isKr ? '얹혀살다' : (isEn ? 'support' : '支える');
                     const wrongAnchorSource = isKr
                       ? '친구한테 계속 없혀살 수는 없어서 일자리를 알아보기 시작했어.'
-                      : '友達をずっと枝えることはできない。';
+                      : (isEn ? 'I cannot supp0rt this plan.' : '友達をずっと枝えることはできない。');
                     const expectedAnchorSource = isKr
                       ? '친구한테 계속 얹혀살 수는 없어서 일자리를 알아보기 시작했어.'
-                      : '友達をずっと支えることはできない。';
+                      : (isEn ? 'I cannot support this plan.' : '友達をずっと支えることはできない。');
                     const ambiguousAnchorSource = isKr
                       ? '없혀살 수는 없지만 없혀살 수도 있다.'
-                      : '枝える時も枝える必要がある。';
+                      : (isEn ? 'We may supp0rt this and supp0rt that.' : '枝える時も枝える必要がある。');
                     const twoCharacterDifferenceSource = isKr
                       ? '친구한테 계속 앉여살 수는 없다.'
-                      : '友達をずっと校ぁることはできない。';
+                      : (isEn ? 'I cannot sapp0rt this plan.' : '友達をずっと校ぁることはできない。');
                     if (wordInput) wordInput.value = anchorWord;
                     const currentWordUniqueNearMatchCorrected = app.anchorExampleOcrSourceToCurrentWord(wrongAnchorSource) === expectedAnchorSource;
                     const ambiguousCurrentWordMatchPreserved = app.anchorExampleOcrSourceToCurrentWord(ambiguousAnchorSource) === ambiguousAnchorSource;
@@ -7772,7 +7806,7 @@ class VocabAppTester:
                 f"剪贴板图片快捷入口或后备粘贴流程失败: {example_ocr_clipboard}",
             )
 
-            if lang_name == "日语":
+            if has_kr_meaning:
                 jp_kr_meaning_search = driver.execute_script("""
                     const app = window.app;
                     const searchInput = document.getElementById('searchInput');
@@ -7810,8 +7844,8 @@ class VocabAppTester:
                 """)
                 self.assert_true(
                     bool(jp_kr_meaning_search and all(jp_kr_meaning_search.values())),
-                    "[日语专属] 浏览器主搜索-输入韩文释义可筛出对应日语卡片",
-                    f"日语按韩文释义搜索失败: {jp_kr_meaning_search}",
+                    f"[{lang_name}专属] 浏览器主搜索-输入韩文释义可筛出对应卡片",
+                    f"{lang_name}按韩文释义搜索失败: {jp_kr_meaning_search}",
                 )
 
                 jp_kr_meaning_lifecycle = driver.execute_script("""
@@ -7864,8 +7898,8 @@ class VocabAppTester:
                 """)
                 self.assert_true(
                     bool(jp_kr_meaning_lifecycle and all(jp_kr_meaning_lifecycle.values())),
-                    "[日语专属] 浏览器编辑弹窗-韩文释义回填、保存、持久化及 Badge 联动",
-                    f"日语韩文释义编辑全流程失败: {jp_kr_meaning_lifecycle}",
+                    f"[{lang_name}专属] 浏览器编辑弹窗-韩文释义回填、保存、持久化及 Badge 联动",
+                    f"{lang_name}韩文释义编辑全流程失败: {jp_kr_meaning_lifecycle}",
                 )
 
             taxonomy_label_and_custom_tags = driver.execute_script("""
@@ -9223,7 +9257,7 @@ class VocabAppTester:
 
         resource_schema = all(token in sql for token in (
             'create table if not exists public.resource_files',
-            "language text not null default 'jp'", "language in ('kr', 'jp')",
+            "language text not null default 'jp'", "language in ('kr', 'jp', 'en')",
             'resource_id text not null', 'mime_type text', 'size bigint', 'sha256 text',
             'sort_order bigint not null default 0', 'order_updated_at bigint not null default 0',
             'add column if not exists sort_order', 'add column if not exists order_updated_at',
@@ -9252,9 +9286,11 @@ class VocabAppTester:
         print("\n[INIT] 启动单词本应用全量自动化测试流程...")
         self.test_file(KR_FILE, "韩语")
         self.test_file(JP_FILE, "日语")
+        self.test_file(EN_FILE, "英语")
         self.test_supabase_schema()
         self.test_browser_interactions(KR_FILE, "韩语")
         self.test_browser_interactions(JP_FILE, "日语")
+        self.test_browser_interactions(EN_FILE, "英语")
 
         print("\n==================================================")
         print(f"[RESULT] 测试总结: 通过 {self.passed_count} 项 | 失败 {self.failed_count} 项")

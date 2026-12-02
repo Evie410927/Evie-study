@@ -4,13 +4,20 @@
 
 create table if not exists public.vocab_items (
   user_id uuid not null references auth.users(id) on delete cascade,
-  language text not null check (language in ('kr', 'jp')),
+  language text not null check (language in ('kr', 'jp', 'en')),
   word_id text not null,
   payload jsonb not null default '{}'::jsonb,
   updated_at bigint not null default ((extract(epoch from now()) * 1000)::bigint),
   deleted_at bigint,
   primary key (user_id, language, word_id)
 );
+
+-- 既有项目可能仍保留只允许 kr/jp 的旧约束；重建为三语言约束。
+alter table public.vocab_items
+  drop constraint if exists vocab_items_language_check;
+
+alter table public.vocab_items
+  add constraint vocab_items_language_check check (language in ('kr', 'jp', 'en'));
 
 create index if not exists vocab_items_user_language_updated_idx
   on public.vocab_items (user_id, language, updated_at desc);
@@ -51,7 +58,7 @@ grant select, insert, update, delete on table public.vocab_items to authenticate
 
 create table if not exists public.resource_files (
   user_id uuid not null references auth.users(id) on delete cascade,
-  language text not null default 'jp' check (language in ('kr', 'jp')),
+  language text not null default 'jp' check (language in ('kr', 'jp', 'en')),
   resource_id text not null,
   name text not null default '',
   mime_type text not null default 'application/octet-stream',
@@ -70,25 +77,17 @@ alter table public.resource_files
 
 update public.resource_files
 set language = 'jp'
-where language is null or language not in ('kr', 'jp');
+where language is null or language not in ('kr', 'jp', 'en');
 
 alter table public.resource_files
   alter column language set default 'jp',
   alter column language set not null;
 
-do $$
-begin
-  if not exists (
-    select 1
-    from pg_constraint
-    where conrelid = 'public.resource_files'::regclass
-      and conname = 'resource_files_language_check'
-  ) then
-    alter table public.resource_files
-      add constraint resource_files_language_check check (language in ('kr', 'jp'));
-  end if;
-end
-$$;
+alter table public.resource_files
+  drop constraint if exists resource_files_language_check;
+
+alter table public.resource_files
+  add constraint resource_files_language_check check (language in ('kr', 'jp', 'en'));
 
 alter table public.resource_files
   drop constraint if exists resource_files_pkey;
