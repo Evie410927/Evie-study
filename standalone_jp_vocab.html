@@ -3321,6 +3321,11 @@ body::-webkit-scrollbar,
 .example-image-ocr-status[data-state="success"] { color: #16a34a; }
 .example-image-ocr-status[data-state="error"] { color: #dc2626; }
 .example-image-ocr-status[data-state="working"] { color: var(--accent-secondary); }
+.example-source-input.ocr-review-required {
+  border-color: #f59e0b !important;
+  background: rgba(245, 158, 11, 0.08) !important;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.14);
+}
 .example-pair-columns,
 .example-pair-row {
   display: grid;
@@ -12623,6 +12628,92 @@ class JpVocabApp {
     }
   }
 
+  async createExampleOcrImageVariant(imageFile, mode) {
+    if (!(imageFile instanceof Blob) || !['contrast', 'binary'].includes(mode)) return imageFile;
+    let image = null;
+    let objectUrl = '';
+    try {
+      if (typeof createImageBitmap === 'function') {
+        image = await createImageBitmap(imageFile);
+      } else if (typeof Image === 'function' && window.URL?.createObjectURL) {
+        objectUrl = window.URL.createObjectURL(imageFile);
+        image = await new Promise((resolve, reject) => {
+          const element = new Image();
+          element.onload = () => resolve(element);
+          element.onerror = () => reject(new Error('OCR 图像变体解码失败'));
+          element.src = objectUrl;
+        });
+      }
+      const width = Number(image?.width || image?.naturalWidth || 0);
+      const height = Number(image?.height || image?.naturalHeight || 0);
+      if (!width || !height) return imageFile;
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      if (!context) return imageFile;
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, width, height);
+      context.drawImage(image, 0, 0, width, height);
+      const pixels = context.getImageData(0, 0, width, height);
+      const grayscale = new Uint8Array(width * height);
+      let luminanceTotal = 0;
+      for (let pixelIndex = 0, dataIndex = 0; dataIndex < pixels.data.length; pixelIndex += 1, dataIndex += 4) {
+        const luminance = Math.round(0.2126 * pixels.data[dataIndex] + 0.7152 * pixels.data[dataIndex + 1] + 0.0722 * pixels.data[dataIndex + 2]);
+        grayscale[pixelIndex] = luminance;
+        luminanceTotal += luminance;
+      }
+      const invert = luminanceTotal / Math.max(1, grayscale.length) < 128;
+      if (invert) {
+        for (let index = 0; index < grayscale.length; index += 1) grayscale[index] = 255 - grayscale[index];
+      }
+      let threshold = 160;
+      if (mode === 'binary') {
+        const histogram = new Uint32Array(256);
+        grayscale.forEach(value => { histogram[value] += 1; });
+        const total = grayscale.length;
+        let weightedTotal = 0;
+        for (let value = 0; value < 256; value += 1) weightedTotal += value * histogram[value];
+        let backgroundWeight = 0;
+        let backgroundSum = 0;
+        let bestVariance = -1;
+        for (let value = 0; value < 256; value += 1) {
+          backgroundWeight += histogram[value];
+          if (!backgroundWeight) continue;
+          const foregroundWeight = total - backgroundWeight;
+          if (!foregroundWeight) break;
+          backgroundSum += value * histogram[value];
+          const backgroundMean = backgroundSum / backgroundWeight;
+          const foregroundMean = (weightedTotal - backgroundSum) / foregroundWeight;
+          const variance = backgroundWeight * foregroundWeight * Math.pow(backgroundMean - foregroundMean, 2);
+          if (variance > bestVariance) {
+            bestVariance = variance;
+            threshold = value;
+          }
+        }
+      }
+      for (let pixelIndex = 0, dataIndex = 0; dataIndex < pixels.data.length; pixelIndex += 1, dataIndex += 4) {
+        const gray = grayscale[pixelIndex];
+        const output = mode === 'binary'
+          ? (gray <= threshold ? 0 : 255)
+          : Math.max(0, Math.min(255, Math.round((gray - 128) * 1.65 + 128)));
+        pixels.data[dataIndex] = output;
+        pixels.data[dataIndex + 1] = output;
+        pixels.data[dataIndex + 2] = output;
+        pixels.data[dataIndex + 3] = 255;
+      }
+      context.putImageData(pixels, 0, 0);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png', 1));
+      return blob instanceof Blob ? blob : imageFile;
+    } catch (error) {
+      console.warn(`OCR ${mode} 图像变体生成失败，继续使用原图:`, error);
+      return imageFile;
+    } finally {
+      if (image && typeof image.close === 'function') image.close();
+      if (objectUrl) window.URL?.revokeObjectURL?.(objectUrl);
+    }
+  }
+
   getExampleOcrLayoutLines(result) {
     const lines = [];
     const blocks = Array.isArray(result?.data?.blocks) ? result.data.blocks : [];
@@ -12760,6 +12851,41 @@ class JpVocabApp {
     );
   }
 
+  voteExampleOcrSourceImageFamily(originalValue, lineValue, rawValue) {
+    const original = this.normalizeExampleOcrSourceText(originalValue);
+    const line = this.normalizeExampleOcrSourceText(lineValue);
+    const raw = this.normalizeExampleOcrSourceText(rawValue);
+    if (line && line === raw) return line;
+    return this.voteExampleOcrCharacters(original, line, raw);
+  }
+
+  voteExampleOcrSourceImageFamilies(originalValue, originalLineValue, originalRawValue, contrastLineValue, contrastRawValue, binaryLineValue, binaryRawValue) {
+    const original = this.normalizeExampleOcrSourceText(originalValue);
+    const originalFamily = this.voteExampleOcrSourceImageFamily(original, originalLineValue, originalRawValue);
+    const contrastFamily = this.voteExampleOcrSourceImageFamily(original, contrastLineValue, contrastRawValue);
+    const binaryFamily = this.voteExampleOcrSourceImageFamily(original, binaryLineValue, binaryRawValue);
+    let text = this.voteExampleOcrCharacters(originalFamily, contrastFamily, binaryFamily);
+    if (originalFamily && originalFamily === contrastFamily) text = originalFamily;
+    else if (originalFamily && originalFamily === binaryFamily) text = originalFamily;
+    else if (contrastFamily && contrastFamily === binaryFamily) text = contrastFamily;
+    const observedCandidates = [
+      originalFamily,
+      contrastFamily,
+      binaryFamily,
+      this.normalizeExampleOcrSourceText(originalLineValue),
+      this.normalizeExampleOcrSourceText(originalRawValue),
+      this.normalizeExampleOcrSourceText(contrastLineValue),
+      this.normalizeExampleOcrSourceText(contrastRawValue),
+      this.normalizeExampleOcrSourceText(binaryLineValue),
+      this.normalizeExampleOcrSourceText(binaryRawValue)
+    ].filter(Boolean);
+    return {
+      text,
+      reviewRequired: new Set(observedCandidates).size > 1,
+      imageFamilyCandidates: [originalFamily, contrastFamily, binaryFamily]
+    };
+  }
+
   getExampleOcrCurrentWordAnchors() {
     const wordInput = document.getElementById('inputWord');
     const word = this.normalizeExampleOcrLine(wordInput?.value);
@@ -12832,23 +12958,44 @@ class JpVocabApp {
     let workerLanguageChanged = false;
     try {
       const refined = pairs.map(() => ({ example: '', trans: '' }));
+      const contrastImage = await this.createExampleOcrImageVariant(image, 'contrast');
+      const binaryImage = await this.createExampleOcrImageVariant(image, 'binary');
       await worker.reinitialize(this.EXAMPLE_OCR_LANGUAGES[0], 1);
       workerLanguageChanged = true;
-      await this.setExampleOcrWorkerMode(worker, tesseract, 'line');
-      const sourceLineResults = [];
+      const recognizeSourceLines = async (targetImage, mode) => {
+        await this.setExampleOcrWorkerMode(worker, tesseract, mode);
+        const recognized = [];
+        for (let index = 0; index < pairs.length; index += 1) {
+          const layoutIndex = index * 2;
+          const sourceResult = await worker.recognize(targetImage, { rectangle: this.getExampleOcrLineRectangle(lines, layoutIndex, result) });
+          recognized.push(sourceResult?.data || {});
+        }
+        return recognized;
+      };
+      const sourceLineResults = await recognizeSourceLines(image, 'line');
+      const sourceRawResults = await recognizeSourceLines(image, 'raw');
+      const contrastLineResults = await recognizeSourceLines(contrastImage, 'line');
+      const contrastRawResults = await recognizeSourceLines(contrastImage, 'raw');
+      const binaryLineResults = await recognizeSourceLines(binaryImage, 'line');
+      const binaryRawResults = await recognizeSourceLines(binaryImage, 'raw');
       for (let index = 0; index < pairs.length; index += 1) {
         const layoutIndex = index * 2;
-        const sourceResult = await worker.recognize(image, { rectangle: this.getExampleOcrLineRectangle(lines, layoutIndex, result) });
-        sourceLineResults.push(sourceResult?.data || {});
-      }
-      await this.setExampleOcrWorkerMode(worker, tesseract, 'raw');
-      for (let index = 0; index < pairs.length; index += 1) {
-        const layoutIndex = index * 2;
-        const sourceRawResult = await worker.recognize(image, { rectangle: this.getExampleOcrLineRectangle(lines, layoutIndex, result) });
-        const votedSource = this.voteExampleOcrSource(lines[layoutIndex]?.text, sourceLineResults[index]?.text, sourceRawResult?.data?.text);
-        const sourceConfidence = Math.max(Number(sourceLineResults[index]?.confidence) || 0, Number(sourceRawResult?.data?.confidence) || 0);
-        if (!this.isSafeExampleOcrSourceRefinement(lines[layoutIndex], votedSource, sourceConfidence)) return [];
-        refined[index].example = votedSource;
+        const sourceVote = this.voteExampleOcrSourceImageFamilies(
+          lines[layoutIndex]?.text,
+          sourceLineResults[index]?.text,
+          sourceRawResults[index]?.text,
+          contrastLineResults[index]?.text,
+          contrastRawResults[index]?.text,
+          binaryLineResults[index]?.text,
+          binaryRawResults[index]?.text
+        );
+        const sourceConfidence = Math.max(...[
+          sourceLineResults[index], sourceRawResults[index], contrastLineResults[index],
+          contrastRawResults[index], binaryLineResults[index], binaryRawResults[index]
+        ].map(candidate => Number(candidate?.confidence) || 0));
+        if (!this.isSafeExampleOcrSourceRefinement(lines[layoutIndex], sourceVote.text, sourceConfidence)) return [];
+        refined[index].example = sourceVote.text;
+        refined[index].reviewRequired = sourceVote.reviewRequired;
       }
       await worker.reinitialize('chi_sim', 1);
       await this.setExampleOcrWorkerMode(worker, tesseract, 'line');
@@ -12888,7 +13035,8 @@ class JpVocabApp {
     if (!editor) return 0;
     const completePairs = (Array.isArray(pairs) ? pairs : []).map(pair => ({
       example: this.normalizeExampleOcrLine(pair?.example),
-      trans: this.normalizeExampleOcrLine(pair?.trans)
+      trans: this.normalizeExampleOcrLine(pair?.trans),
+      reviewRequired: Boolean(pair?.reviewRequired)
     })).filter(pair => pair.example && pair.trans);
     const emptyRows = Array.from(editor.querySelectorAll('.example-pair-row')).filter(row => {
       const source = row.querySelector('.example-source-input');
@@ -12896,6 +13044,7 @@ class JpVocabApp {
       return source && translation && !source.value.trim() && !translation.value.trim();
     });
     let filled = 0;
+    let reviewRequiredCount = 0;
     completePairs.forEach(pair => {
       const row = emptyRows.shift() || this.addExamplePairRow(null, false);
       const source = row?.querySelector('.example-source-input');
@@ -12905,8 +13054,15 @@ class JpVocabApp {
       translation.value = pair.trans;
       source.dispatchEvent(new Event('input', { bubbles: true }));
       translation.dispatchEvent(new Event('input', { bubbles: true }));
+      if (pair.reviewRequired) {
+        source.classList.add('ocr-review-required');
+        source.dataset.ocrReviewRequired = 'true';
+        source.title = '多个 OCR 图像版本结果不一致，请核对原句';
+        reviewRequiredCount += 1;
+      }
       filled += 1;
     });
+    this._lastExampleOcrReviewCount = reviewRequiredCount;
     this.renumberExamplePairRows();
     this.resizeAllExamplePairInputs();
     return filled;
@@ -12938,6 +13094,7 @@ class JpVocabApp {
     let insertedPairs = 0;
     let successFiles = 0;
     let failedFiles = 0;
+    let reviewRequiredPairs = 0;
     try {
       const tesseract = await this.loadExampleOcrLibrary();
       if (!this.isExampleOcrBatchActive(batchId)) return false;
@@ -12978,11 +13135,13 @@ class JpVocabApp {
           }
           pairs = pairs.map(pair => ({
             example: this.anchorExampleOcrSourceToCurrentWord(pair?.example),
-            trans: pair?.trans
+            trans: pair?.trans,
+            reviewRequired: Boolean(pair?.reviewRequired)
           }));
           const inserted = this.fillExampleOcrPairs(pairs);
           if (inserted > 0) {
             insertedPairs += inserted;
+            reviewRequiredPairs += Number(this._lastExampleOcrReviewCount || 0);
             successFiles += 1;
           } else {
             failedFiles += 1;
@@ -12994,8 +13153,9 @@ class JpVocabApp {
       }
       if (!this.isExampleOcrBatchActive(batchId)) return false;
       if (insertedPairs > 0) {
-        const summary = `已按顺序填入 ${insertedPairs} 组例句（成功 ${successFiles} 张${failedFiles ? `，未识别 ${failedFiles} 张` : ''}），请核对后保存`;
-        this.updateExampleOcrStatus(summary, failedFiles ? 'working' : 'success');
+        const reviewHint = reviewRequiredPairs ? `，其中 ${reviewRequiredPairs} 组候选存在分歧，请重点核对黄色原句框` : '';
+        const summary = `已按顺序填入 ${insertedPairs} 组例句（成功 ${successFiles} 张${failedFiles ? `，未识别 ${failedFiles} 张` : ''}${reviewHint}），请核对后保存`;
+        this.updateExampleOcrStatus(summary, failedFiles || reviewRequiredPairs ? 'working' : 'success');
         this.showToast(`✅ ${summary}`);
         return true;
       }
@@ -13041,7 +13201,14 @@ class JpVocabApp {
     if (translationInput) translationInput.value = pair && pair.trans ? String(pair.trans) : '';
     [sourceInput, translationInput].forEach(input => {
       if (!input) return;
-      input.addEventListener('input', () => this.autoResizeExamplePairInput(input));
+      input.addEventListener('input', () => {
+        this.autoResizeExamplePairInput(input);
+        if (input === sourceInput && input.classList.contains('ocr-review-required')) {
+          input.classList.remove('ocr-review-required');
+          delete input.dataset.ocrReviewRequired;
+          input.removeAttribute('title');
+        }
+      });
       this.autoResizeExamplePairInput(input);
     });
     this.renumberExamplePairRows();
