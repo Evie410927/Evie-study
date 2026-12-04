@@ -965,11 +965,21 @@ class VocabAppTester:
             'id="exampleImageOcrInput"',
             'id="exampleImageOcrStatus"',
             'id="exampleImagePasteZone"',
+            'id="exampleTextPasteBtn"',
+            'id="exampleTextPasteInput"',
             'contenteditable="true"',
             'accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" multiple',
             'class="example-image-ocr-btn"',
             'selectExampleOcrImages() {',
             'async pasteExampleOcrImages() {',
+            'async pasteExampleTextPairs() {',
+            'await navigator.clipboard.readText()',
+            'parseExampleTextPairs(rawText) {',
+            'handleExampleTextPaste(rawText) {',
+            'showExampleTextPasteInput(show = true) {',
+            "event?.target?.id === 'exampleTextPasteInput'",
+            'lines.length % 2 !== 0',
+            'inserted !== pairs.length',
             'handleExampleOcrPaste(event) {',
             'await navigator.clipboard.read()',
             "modal.addEventListener('paste', event => this.handleExampleOcrPaste(event));",
@@ -8400,6 +8410,132 @@ class VocabAppTester:
                 ),
                 f"[{lang_name}] 浏览器例句 OCR-剪贴板直读、Ctrl+V、权限后备粘贴区与文本粘贴隔离",
                 f"剪贴板图片快捷入口或后备粘贴流程失败: {example_ocr_clipboard}",
+            )
+
+            example_text_paste = driver.execute_async_script("""
+                const done = arguments[arguments.length - 1];
+                (async () => {
+                  const app = window.app;
+                  const isKr = app.RESOURCE_LANGUAGE === 'kr';
+                  const isEn = app.RESOURCE_LANGUAGE === 'en';
+                  const originalClipboard = navigator.clipboard;
+                  app.openWordModal();
+                  const textInput = document.getElementById('exampleTextPasteInput');
+                  const existing = {
+                    example:isKr ? '기존 예문입니다.' : (isEn ? 'This is an existing example.' : 'これは既存の例文です。'),
+                    trans:'这是已有例句。'
+                  };
+                  const sources = isKr ? [
+                    '일주일 내내 집에만 있었더니 너무 갑갑해.',
+                    '상황은 점점 나빠지는데 내가 할 수 있는 게 없어서 갑갑해 죽겠어.',
+                    '그 사람은 설명을 몇 번을 해도 못 알아들어서 같이 일하기가 좀 갑갑해.'
+                  ] : (isEn ? [
+                    'I stayed home all week, and now I feel completely cooped up.',
+                    'The situation keeps getting worse, but there is nothing I can do, and it is driving me crazy.',
+                    'No matter how many times I explain it, that person does not understand, so working together is frustrating.'
+                  ] : [
+                    '一週間ずっと家にいたので、息が詰まりそうだ。',
+                    '状況はどんどん悪くなるのに、何もできなくてもどかしくてたまらない。',
+                    '何度説明しても分かってくれないので、その人と一緒に働くのは少しもどかしい。'
+                  ]);
+                  const translations = [
+                    '一整周都待在家里，真是闷得慌。',
+                    '情况越来越糟，我却什么也做不了，真是急得憋屈。',
+                    '那个人解释好几遍还是听不懂，跟他一起工作有点让人憋闷。'
+                  ];
+                  const readRows = () => Array.from(document.querySelectorAll('#examplePairsEditor .example-pair-row')).map(row => ({
+                    example:row.querySelector('.example-source-input')?.value || '',
+                    trans:row.querySelector('.example-translation-input')?.value || ''
+                  }));
+                  try {
+                    app.addExamplePairRow(existing, false);
+                    const validText = [
+                      sources[0] + '\\\\', translations[0], '',
+                      sources[1], translations[1], '   ',
+                      sources[2], translations[2]
+                    ].join('\\n');
+                    const directHandled = app.handleExampleTextPaste(validText);
+                    const afterDirect = readRows();
+                    const directPairingExact = directHandled === true
+                      && afterDirect.length === 4
+                      && afterDirect[0].example === existing.example
+                      && afterDirect[0].trans === existing.trans
+                      && sources.every((source, index) => afterDirect[index + 1]?.example === source
+                        && afterDirect[index + 1]?.trans === translations[index]);
+                    const beforeInvalid = JSON.stringify(afterDirect);
+                    const oddLinesRejectedAtomically = app.handleExampleTextPaste(`${sources[0]}\n${translations[0]}\n${sources[1]}`) === false
+                      && JSON.stringify(readRows()) === beforeInvalid;
+                    const reversedLanguagesRejectedAtomically = app.handleExampleTextPaste(`${translations[0]}\n${sources[0]}`) === false
+                      && JSON.stringify(readRows()) === beforeInvalid;
+
+                    const directSource = isKr ? '창문을 열었더니 답답한 기분이 좀 나아졌어.'
+                      : (isEn ? 'Opening the window made me feel a little less cooped up.' : '窓を開けたら、息苦しい気分が少し楽になった。');
+                    const directTranslation = '打开窗户后，那种憋闷的感觉稍微好了一些。';
+                    Object.defineProperty(navigator, 'clipboard', {
+                      configurable:true,
+                      value:{readText:async () => `${directSource}\n${directTranslation}`}
+                    });
+                    const directClipboardResult = await app.pasteExampleTextPairs();
+                    const afterClipboard = readRows();
+                    const directClipboardAppended = directClipboardResult === true
+                      && afterClipboard.length === 5
+                      && afterClipboard[4]?.example === directSource
+                      && afterClipboard[4]?.trans === directTranslation;
+
+                    Object.defineProperty(navigator, 'clipboard', {
+                      configurable:true,
+                      value:{readText:async () => { throw new Error('permission-denied'); }}
+                    });
+                    const fallbackResult = await app.pasteExampleTextPairs();
+                    await new Promise(resolve => setTimeout(resolve, 30));
+                    const fallbackTextareaFocused = fallbackResult === false
+                      && textInput?.hidden === false
+                      && document.activeElement === textInput;
+                    const manualSource = isKr ? '가슴이 답답해서 잠깐 밖에 나가 바람을 쐬었어.'
+                      : (isEn ? 'I felt stifled, so I stepped outside for some fresh air.' : '息苦しかったので、少し外に出て風に当たった。');
+                    const manualTranslation = '心里憋得慌，所以出去吹了一会儿风。';
+                    let manualPrevented = false;
+                    const manualResult = await app.handleExampleOcrPaste({
+                      target:textInput,
+                      clipboardData:{getData:type => type === 'text/plain' ? `${manualSource}\n${manualTranslation}` : '', items:[]},
+                      preventDefault:() => { manualPrevented = true; }
+                    });
+                    const afterManual = readRows();
+                    const manualFallbackAppended = manualResult === true
+                      && manualPrevented
+                      && afterManual.length === 6
+                      && afterManual[5]?.example === manualSource
+                      && afterManual[5]?.trans === manualTranslation
+                      && textInput?.hidden === true;
+                    const statusReportsAppend = document.getElementById('exampleImageOcrStatus')?.textContent.includes('已有例句保持不变');
+                    done({
+                      directPairingExact,
+                      oddLinesRejectedAtomically,
+                      reversedLanguagesRejectedAtomically,
+                      directClipboardAppended,
+                      fallbackTextareaFocused,
+                      manualFallbackAppended,
+                      statusReportsAppend
+                    });
+                  } catch (error) {
+                    done({error:String(error?.message || error)});
+                  } finally {
+                    try {
+                      Object.defineProperty(navigator, 'clipboard', {configurable:true, value:originalClipboard});
+                    } catch (error) {}
+                    app.showExampleTextPasteInput(false);
+                    app.closeWordModal();
+                  }
+                })();
+            """)
+            self.assert_true(
+                bool(
+                    example_text_paste
+                    and not example_text_paste.get("error")
+                    and all(value is True for value in example_text_paste.values())
+                ),
+                f"[{lang_name}] 浏览器例句纯文本粘贴-严格配对、整批拒绝、剪贴板直读与无覆盖追加",
+                f"例句纯文本粘贴或安全追加失败: {example_text_paste}",
             )
 
             if has_kr_meaning:

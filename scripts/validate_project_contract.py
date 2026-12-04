@@ -343,6 +343,8 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
     ocr_input = parser.elements_by_id.get(ocr_contract["fileInputId"])
     ocr_status = parser.elements_by_id.get(ocr_contract["statusId"])
     ocr_paste_zone = parser.elements_by_id.get(ocr_contract["pasteZoneId"])
+    text_paste_button = parser.elements_by_id.get(ocr_contract["textPasteButtonId"])
+    text_paste_input = parser.elements_by_id.get(ocr_contract["textPasteInputId"])
     if ocr_button is None or ocr_button["tag"] != "button":
         fail(errors, f"{relative_path}: 缺少例句截图 OCR 按钮 #{ocr_contract['buttonId']}")
     if ocr_input is None or ocr_input["tag"] != "input":
@@ -360,6 +362,18 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         fail(errors, f"{relative_path}: 缺少例句 OCR 图片文件备用按钮 #{ocr_contract['fileButtonId']}")
     if ocr_paste_zone is None or ocr_paste_zone["attrs"].get("contenteditable") != "true":
         fail(errors, f"{relative_path}: 缺少可聚焦的例句图片页内粘贴区 #{ocr_contract['pasteZoneId']}")
+    if text_paste_button is None or text_paste_button["tag"] != "button":
+        fail(errors, f"{relative_path}: 缺少例句纯文本粘贴按钮 #{ocr_contract['textPasteButtonId']}")
+    if text_paste_input is None or text_paste_input["tag"] != "textarea":
+        fail(errors, f"{relative_path}: 缺少例句纯文本后备输入区 #{ocr_contract['textPasteInputId']}")
+    if ocr_contract.get("textClipboardApi") != "navigator.clipboard.readText-on-user-gesture":
+        fail(errors, "例句纯文本入口必须在用户手势中优先读取剪贴板文字")
+    if ocr_contract.get("textPairFormat") != "strict-alternating-non-empty-source-line-then-chinese-translation-line-with-blank-lines-ignored":
+        fail(errors, "例句纯文本必须忽略空行并严格按外文原句、中文翻译两行一组解析")
+    if ocr_contract.get("textPairValidation") != "reject-the-entire-paste-before-draft-mutation-when-line-count-is-odd-or-any-pair-has-the-wrong-language-script":
+        fail(errors, "例句纯文本行数或文字系统不合法时必须整批拒绝且不得部分填入")
+    if ocr_contract.get("textDraftFillPolicy") != "reuse-empty-pair-first-then-append-without-overwriting-existing-example-drafts":
+        fail(errors, "例句纯文本必须复用完整空行后追加且不得覆盖已有草稿")
     expected_ocr_languages = repr(language_profile.get("ocrLanguages", []))
     required_ocr_tokens = (
         f"this.EXAMPLE_OCR_MAX_FILES = {ocr_contract['maximumFilesPerSelection']};",
@@ -376,6 +390,14 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "try { await worker.terminate(); }",
         "if (this._exampleOcrBusy)",
         "async pasteExampleOcrImages()",
+        "async pasteExampleTextPairs()",
+        "await navigator.clipboard.readText()",
+        "parseExampleTextPairs(rawText)",
+        "handleExampleTextPaste(rawText)",
+        "showExampleTextPasteInput(show = true)",
+        "event?.target?.id === 'exampleTextPasteInput'",
+        "lines.length % 2 !== 0",
+        "inserted !== pairs.length",
         "await navigator.clipboard.read()",
         "handleExampleOcrPaste(event)",
         "event?.clipboardData?.items",
@@ -452,6 +474,14 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         for forbidden_token in ("saveData(", "SafeStorage.setItem(", "indexedDB.open(", "scheduleCloudSync("):
             if forbidden_token in ocr_method:
                 fail(errors, f"{relative_path}: OCR 草稿阶段不得调用 {forbidden_token}")
+    text_paste_method_match = re.search(r"parseExampleTextPairs\(rawText\)\s*\{(.*?)\n\s*getExampleOcrClipboardExtension\(", content, re.DOTALL)
+    if not text_paste_method_match:
+        fail(errors, f"{relative_path}: 无法定位例句纯文本解析与填充方法")
+    else:
+        text_paste_method = text_paste_method_match.group(1)
+        for forbidden_token in ("saveData(", "SafeStorage.setItem(", "indexedDB.open(", "scheduleCloudSync("):
+            if forbidden_token in text_paste_method:
+                fail(errors, f"{relative_path}: 纯文本例句草稿阶段不得调用 {forbidden_token}")
 
     resource_contract = contract["uiContracts"]["resourceLibrary"]
     excel_contract = contract["uiContracts"]["vocabularyExcelExport"]
