@@ -312,12 +312,16 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
             fail(errors, f"{relative_path}: 词条编辑首次交互直接保存契约缺少 {token}")
 
     ocr_contract = contract["uiContracts"]["wordEditorExampleImageOcr"]
+    if ocr_contract.get("lineAccuracyRefinement") != "mixed-language-layout-detection-then-source-and-chinese-single-line-and-raw-line-standalone-line-image-consensus-vote":
+        fail(errors, "例句 OCR 单语言复核必须使用独立实体行图执行双模式共识投票")
     if ocr_contract.get("lineImageVariants") != ["original", "grayscale-high-contrast", "otsu-binary"]:
         fail(errors, "例句 OCR 必须声明原图、高对比和 Otsu 黑白三个外文/中文图像家族")
     if ocr_contract.get("lineCropPolicy") != "prefer-pixel-projection-detected-full-width-text-lines-and-never-derive-horizontal-crop-from-incomplete-ocr-bounds":
         fail(errors, "例句 OCR 单语言逐行复核必须优先使用像素文字行和实际图片全宽")
     if ocr_contract.get("lineGeometryFallback") != "decode-actual-image-dimensions-sort-layout-lines-by-visual-position-and-select-a-valid-alternating-sequence-when-pixel-line-count-is-not-exact":
         fail(errors, "例句 OCR 像素行不精确时必须按视觉位置排序并验证外文/中文交替布局")
+    if ocr_contract.get("lineRecognitionInput") != "materialize-each-full-width-line-as-a-padded-standalone-image-blob-and-never-use-tesseract-rectangle-recognition":
+        fail(errors, "例句 OCR 必须把视觉行实体裁成带留白的独立图片，禁止使用 Tesseract rectangle 识别")
     if ocr_contract.get("lineVariantVoting") != "source-and-translation-near-equivalent-sentence-consensus-across-independent-image-families-without-defaulting-to-the-mixed-layout-result":
         fail(errors, "例句 OCR 外文与中文都必须跨独立图像家族做扁平候选共识，不能默认退回首轮混合识别")
     if ocr_contract.get("lineConsensusClustering") != "group-script-valid-candidates-with-edit-distance-ratio-at-most-0.18-and-rank-within-cluster-by-exact-family-support-then-completeness":
@@ -326,7 +330,7 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         fail(errors, "例句 OCR 只有至少两个图像家族支持且通过当前语言文字质量的外文句才允许大幅覆盖首轮结果")
     if ocr_contract.get("translationConsensusSafety") != "allow-large-difference-from-mixed-layout-only-when-a-normalized-translation-candidate-is-supported-by-at-least-two-image-families":
         fail(errors, "例句 OCR 只有至少两个图像家族支持相同规范化中文句时才允许大幅覆盖首轮结果")
-    if ocr_contract.get("currentWordContextAnchor") != "correct-one-unique-best-single-edit-substitution-insertion-or-deletion-ocr-near-match-ranked-by-safe-start-and-shared-edges-using-current-word-or-korean-stem-without-hardcoded-replacements":
+    if ocr_contract.get("currentWordContextAnchor") != "correct-one-unique-best-single-edit-substitution-insertion-or-deletion-ocr-near-match-ranked-by-safe-start-and-shared-edges-using-current-word-korean-stem-or-two-syllable-hada-root-without-hardcoded-replacements":
         fail(errors, "例句 OCR 当前词条锚点必须只校正词首安全且首尾一致度唯一最高的一次替换、漏字或多字候选")
     if ocr_contract.get("lineRefinementFallback") != "resolve-each-source-and-translation-field-independently-so-one-unsafe-field-never-discards-safe-refinements-from-other-fields":
         fail(errors, "例句 OCR 必须按单字段独立采用或回退，不能因一处失败丢弃同图其他安全结果")
@@ -381,6 +385,7 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "splitExampleOcrMergedLine(value)",
         "async prepareExampleOcrImage(file)",
         "async createExampleOcrImageVariant(imageFile, mode)",
+        "async createExampleOcrLineCropImages(imageFile, lines, result)",
         "const contrastImage = await this.createExampleOcrImageVariant(image, 'contrast');",
         "const binaryImage = await this.createExampleOcrImageVariant(image, 'binary');",
         "tesseract.PSM?.SINGLE_BLOCK || '6'",
@@ -399,7 +404,9 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "refineExampleOcrPairsByLanguage(worker, tesseract, image, result, mixedPairs)",
         "worker.reinitialize('chi_sim', 1)",
         "{ text: true, blocks: true }",
-        "rectangle: this.getExampleOcrLineRectangle",
+        "worker.recognize(targetLineImages[layoutIndex])",
+        "word.endsWith('하다')",
+        "wordCharacters.slice(0, -2)",
         "voteExampleOcrTranslation(originalValue, lineValue, rawValue)",
         "voteExampleOcrSource(originalValue, lineValue, rawValue)",
         "voteExampleOcrSourceImageFamily(originalValue, lineValue, rawValue)",
@@ -435,6 +442,8 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
     for token in required_ocr_tokens:
         if token not in content:
             fail(errors, f"{relative_path}: 例句截图 OCR 契约缺少实现标记 {token}")
+    if "rectangle: this.getExampleOcrLineRectangle" in content:
+        fail(errors, f"{relative_path}: 例句截图 OCR 仍在使用已证实失真的 Tesseract rectangle 识别")
     ocr_method_match = re.search(r"async handleExampleOcrFiles\(fileInput\)\s*\{(.*?)\n\s*addExamplePairRow\(", content, re.DOTALL)
     if not ocr_method_match:
         fail(errors, f"{relative_path}: 无法定位例句截图 OCR 处理方法")

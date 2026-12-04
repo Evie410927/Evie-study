@@ -977,6 +977,7 @@ class VocabAppTester:
             'splitExampleOcrMergedLine(value) {',
             'async prepareExampleOcrImage(file) {',
             'async createExampleOcrImageVariant(imageFile, mode) {',
+            'async createExampleOcrLineCropImages(imageFile, lines, result) {',
             "const contrastImage = await this.createExampleOcrImageVariant(image, 'contrast');",
             "const binaryImage = await this.createExampleOcrImageVariant(image, 'binary');",
             'getExampleOcrLayoutLines(result) {',
@@ -1002,7 +1003,9 @@ class VocabAppTester:
             'result = await worker.recognize(recognizedImage, {}, { text: true, blocks: true });',
             "worker.reinitialize('chi_sim', 1);",
             '{ text: true, blocks: true }',
-            'rectangle: this.getExampleOcrLineRectangle',
+            'worker.recognize(targetLineImages[layoutIndex])',
+            "word.endsWith('하다')",
+            'wordCharacters.slice(0, -2)',
             'voteExampleOcrTranslation(originalValue, lineValue, rawValue) {',
             'voteExampleOcrSource(originalValue, lineValue, rawValue) {',
             'voteExampleOcrSourceImageFamily(originalValue, lineValue, rawValue) {',
@@ -7790,6 +7793,16 @@ class VocabAppTester:
                       && pixelLines.lines.every((line, index) => line.bbox.x0 === 0
                         && line.bbox.x1 === 600
                         && (index === 0 || line.bbox.y0 >= pixelLines.lines[index - 1].bbox.y1));
+                    const physicalLineCrops = await app.createExampleOcrLineCropImages(
+                      sixLineBlob,
+                      pixelLines.lines,
+                      {data:{width:600, height:240}}
+                    );
+                    const physicalLineBitmaps = await Promise.all(physicalLineCrops.map(crop => createImageBitmap(crop)));
+                    const physicalLineCropsAreStandaloneImages = physicalLineCrops.length === 6
+                      && physicalLineBitmaps.every((bitmap, index) => bitmap.width === 600
+                        && bitmap.height > pixelLines.lines[index].bbox.y1 - pixelLines.lines[index].bbox.y0);
+                    physicalLineBitmaps.forEach(bitmap => bitmap.close());
 
                     const blankCanvas = document.createElement('canvas');
                     blankCanvas.width = 640;
@@ -7847,6 +7860,7 @@ class VocabAppTester:
                       lowResolutionUpscaled,
                       imageVariantsKeepDimensions,
                       pixelProjectionFindsSixFullWidthLines,
+                      physicalLineCropsAreStandaloneImages,
                       missingResultWidthUsesDecodedFullImage,
                       recognitionParametersApplied: capturedParameters?.tessedit_pageseg_mode === '6'
                         && capturedParameters?.user_defined_dpi === '300'
@@ -7911,7 +7925,12 @@ class VocabAppTester:
                   let sourceCalls = 0;
                   let translationCalls = 0;
                   const originalVariantFunction = app.createExampleOcrImageVariant;
+                  const originalLineCropFunction = app.createExampleOcrLineCropImages;
                   app.createExampleOcrImageVariant = async (_image, mode) => ({ocrVariant:mode});
+                  app.createExampleOcrLineCropImages = async (targetImage, lines) => lines.map((_line, lineIndex) => ({
+                    ocrVariant:targetImage?.ocrVariant || 'original',
+                    ocrLineIndex:lineIndex
+                  }));
                   const isolatedWrongSourceTwo = isKr
                     ? '내가 너한테 얹혀살겠다는 것도 아닌데 왜 그렇게 걱정헤?'
                     : (isEn ? 'I am not asking you to supp0rt me, so why are you so worried?' : '君に養ってもらうつもりでもないのに、どうしてそんなに心配するの?');
@@ -8021,6 +8040,18 @@ class VocabAppTester:
                     const currentWordUniqueMissingCharacterCorrected = app.anchorExampleOcrSourceToCurrentWord(missingCharacterSource) === expectedIndelSource;
                     const currentWordUniqueExtraCharacterCorrected = app.anchorExampleOcrSourceToCurrentWord(extraCharacterSource) === expectedIndelSource;
                     const ambiguousMissingCharacterPreserved = app.anchorExampleOcrSourceToCurrentWord(ambiguousMissingCharacterSource) === ambiguousMissingCharacterSource;
+                    if (wordInput) wordInput.value = isKr ? '꿀꺽하다' : anchorWord;
+                    const shortRootMissingSource = isKr ? '침을 꿀 삼키고는 아무 말도 못 했어.' : wrongAnchorSource;
+                    const shortRootExpectedSource = isKr ? '침을 꿀꺽 삼키고는 아무 말도 못 했어.' : expectedAnchorSource;
+                    const shortRootInflectedSource = isKr ? '그 사람이 회사 돈을 꿀했다는 소문이 돌고 있어.' : wrongAnchorSource;
+                    const shortRootInflectedExpected = isKr ? '그 사람이 회사 돈을 꿀꺽했다는 소문이 돌고 있어.' : expectedAnchorSource;
+                    const shortRootAmbiguousSource = isKr ? '꿀 삼키고 다시 꿀 삼켰어.' : ambiguousAnchorSource;
+                    const twoSyllableHadaRootMissingCharacterCorrected = !isKr
+                      || app.anchorExampleOcrSourceToCurrentWord(shortRootMissingSource) === shortRootExpectedSource;
+                    const twoSyllableHadaRootInflectionCorrected = !isKr
+                      || app.anchorExampleOcrSourceToCurrentWord(shortRootInflectedSource) === shortRootInflectedExpected;
+                    const ambiguousTwoSyllableRootPreserved = !isKr
+                      || app.anchorExampleOcrSourceToCurrentWord(shortRootAmbiguousSource) === shortRootAmbiguousSource;
                     if (wordInput) wordInput.value = '';
                     const emptyCurrentWordPreserved = app.anchorExampleOcrSourceToCurrentWord(wrongAnchorSource) === wrongAnchorSource;
                     if (wordInput) wordInput.value = previousWordValue;
@@ -8189,6 +8220,7 @@ class VocabAppTester:
                       && !reviewTranslationInput.classList.contains('ocr-review-required')
                       && !reviewTranslationInput.dataset.ocrReviewRequired;
                     app.createExampleOcrImageVariant = originalVariantFunction;
+                    app.createExampleOcrLineCropImages = originalLineCropFunction;
                     done({
                       wrongChineseCorrected: refined.length === 2
                         && refined[0]?.example === sourceOne
@@ -8235,8 +8267,8 @@ class VocabAppTester:
                       bothReviewFieldsMarked,
                       sourceEditClearsOnlySourceReview,
                       translationEditClearsTranslationReview,
-                      singleLineRectanglesUsed: rectangleCalls.length === 24
-                        && rectangleCalls.every(rectangle => rectangle && rectangle.left === 0 && rectangle.width === 720 && rectangle.height > 24),
+                      standaloneLineImagesUsedWithoutRectangles: rectangleCalls.length === 24
+                        && rectangleCalls.every(rectangle => rectangle === null),
                       modesRestored: parameterModes.filter(mode => mode === '7').length === 6
                         && parameterModes.filter(mode => mode === '13').length === 6
                         && parameterModes[parameterModes.length - 1] === '6',
@@ -8247,11 +8279,15 @@ class VocabAppTester:
                       currentWordUniqueExtraCharacterCorrected,
                       ambiguousCurrentWordMatchPreserved,
                       ambiguousMissingCharacterPreserved,
+                      twoSyllableHadaRootMissingCharacterCorrected,
+                      twoSyllableHadaRootInflectionCorrected,
+                      ambiguousTwoSyllableRootPreserved,
                       twoCharacterDifferencePreserved,
                       emptyCurrentWordPreserved
                     });
                   } catch (error) {
                     app.createExampleOcrImageVariant = originalVariantFunction;
+                    app.createExampleOcrLineCropImages = originalLineCropFunction;
                     done({error:String(error?.message || error)});
                   }
                 })();
@@ -8263,7 +8299,7 @@ class VocabAppTester:
                     and all(value is True for value in example_ocr_single_language_refinement.values())
                 ),
                 f"[{lang_name}] 浏览器例句截图 OCR-全宽逐行复核、外文与中文跨图像家族共识、真实错漏回归与安全回退",
-                f"全宽矩形、外文/中文跨家族共识、用户反馈错漏回归或安全回退未正确工作: {example_ocr_single_language_refinement}",
+                f"独立实体行图、外文/中文跨家族共识、用户反馈错漏回归或安全回退未正确工作: {example_ocr_single_language_refinement}",
             )
 
             example_ocr_clipboard = driver.execute_async_script("""

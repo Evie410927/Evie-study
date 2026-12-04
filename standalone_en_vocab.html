@@ -9104,6 +9104,59 @@ class EnVocabApp {
     };
   }
 
+  async createExampleOcrLineCropImages(imageFile, lines, result) {
+    if (!(imageFile instanceof Blob) || !Array.isArray(lines) || !lines.length) return [];
+    let image = null;
+    let objectUrl = '';
+    try {
+      if (typeof createImageBitmap === 'function') {
+        image = await createImageBitmap(imageFile);
+      } else if (typeof Image === 'function' && window.URL?.createObjectURL) {
+        objectUrl = window.URL.createObjectURL(imageFile);
+        image = await new Promise((resolve, reject) => {
+          const element = new Image();
+          element.onload = () => resolve(element);
+          element.onerror = () => reject(new Error('OCR 裁行图片解码失败'));
+          element.src = objectUrl;
+        });
+      }
+      const imageWidth = Number(image?.width || image?.naturalWidth || 0);
+      const imageHeight = Number(image?.height || image?.naturalHeight || 0);
+      if (!imageWidth || !imageHeight) return [];
+      const geometryResult = {
+        ...(result || {}),
+        data: { ...(result?.data || {}), width: imageWidth, height: imageHeight }
+      };
+      const crops = [];
+      for (let index = 0; index < lines.length; index += 1) {
+        const rectangle = this.getExampleOcrLineRectangle(lines, index, geometryResult);
+        const left = Math.max(0, Math.min(imageWidth - 1, Math.floor(rectangle.left)));
+        const top = Math.max(0, Math.min(imageHeight - 1, Math.floor(rectangle.top)));
+        const width = Math.max(1, Math.min(imageWidth - left, Math.ceil(rectangle.width)));
+        const height = Math.max(1, Math.min(imageHeight - top, Math.ceil(rectangle.height)));
+        const verticalPadding = Math.max(8, Math.round(height * 0.25));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height + verticalPadding * 2;
+        const context = canvas.getContext('2d');
+        if (!context) return [];
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(image, left, top, width, height, 0, verticalPadding, width, height);
+        const crop = await new Promise(resolve => canvas.toBlob(resolve, 'image/png', 1));
+        if (!(crop instanceof Blob)) return [];
+        crops.push(crop);
+      }
+      return crops;
+    } catch (error) {
+      console.warn('OCR 实体裁行失败，放弃不可靠的坐标框识别:', error);
+      return [];
+    } finally {
+      if (image && typeof image.close === 'function') image.close();
+      if (objectUrl) window.URL?.revokeObjectURL?.(objectUrl);
+    }
+  }
+
   getExampleOcrTextDifferenceRatio(leftValue, rightValue) {
     const left = this.normalizeExampleOcrLine(leftValue);
     const right = this.normalizeExampleOcrLine(rightValue);
@@ -9323,7 +9376,11 @@ class EnVocabApp {
     if (this.RESOURCE_LANGUAGE === 'kr' && word.endsWith('다') && wordCharacters.length > 3) {
       anchors.push(wordCharacters.slice(0, -1).join(''));
     }
-    return [...new Set(anchors.filter(anchor => Array.from(anchor).length >= 3))];
+    if (this.RESOURCE_LANGUAGE === 'kr' && word.endsWith('하다') && wordCharacters.length > 3) {
+      const root = wordCharacters.slice(0, -2).join('');
+      if (Array.from(root).length >= 2) anchors.push(root);
+    }
+    return [...new Set(anchors.filter(anchor => Array.from(anchor).length >= (this.RESOURCE_LANGUAGE === 'kr' ? 2 : 3)))];
   }
 
   getExampleOcrSameLengthDifferenceCount(leftValue, rightValue) {
@@ -9382,16 +9439,18 @@ class EnVocabApp {
     anchors.forEach(anchor => {
       const anchorCharacters = Array.from(anchor);
       const candidateLengths = [...new Set([anchorCharacters.length - 1, anchorCharacters.length, anchorCharacters.length + 1])]
-        .filter(length => length >= 2);
+        .filter(length => length >= (anchorCharacters.length === 2 ? 1 : 2));
       candidateLengths.forEach(candidateLength => {
         for (let start = 0; start + candidateLength <= sourceCharacters.length; start += 1) {
           if (this.RESOURCE_LANGUAGE === 'kr' && start > 0 && hangulPattern.test(sourceCharacters[start - 1])) continue;
           const candidate = sourceCharacters.slice(start, start + candidateLength).join('');
+          if (this.RESOURCE_LANGUAGE === 'kr' && !Array.from(candidate).every(character => hangulPattern.test(character))) continue;
           if (this.getExampleOcrEditDistance(candidate, anchor) === 1) {
             const key = `${start}:${candidateLength}:${anchor}`;
             const edgeScore = this.getExampleOcrSharedEdgeCount(candidate, anchor);
             const sameLengthBonus = candidateLength === anchorCharacters.length ? 1 : 0;
-            candidates.set(key, { start, length: candidateLength, anchor, score: edgeScore * 2 + sameLengthBonus });
+            const shortRootMissingCharacterBonus = anchorCharacters.length === 2 && candidateLength === 1 ? 3 : 0;
+            candidates.set(key, { start, length: candidateLength, anchor, score: edgeScore * 2 + sameLengthBonus + shortRootMissingCharacterBonus });
           }
         }
       });
@@ -9547,24 +9606,28 @@ class EnVocabApp {
       }));
       const contrastImage = await this.createExampleOcrImageVariant(image, 'contrast');
       const binaryImage = await this.createExampleOcrImageVariant(image, 'binary');
+      const originalLineImages = await this.createExampleOcrLineCropImages(image, lines, rectangleResult);
+      const contrastLineImages = await this.createExampleOcrLineCropImages(contrastImage, lines, rectangleResult);
+      const binaryLineImages = await this.createExampleOcrLineCropImages(binaryImage, lines, rectangleResult);
+      if ([originalLineImages, contrastLineImages, binaryLineImages].some(items => items.length !== lines.length)) return [];
       await worker.reinitialize(this.EXAMPLE_OCR_LANGUAGES[0], 1);
       workerLanguageChanged = true;
-      const recognizeSourceLines = async (targetImage, mode) => {
+      const recognizeSourceLines = async (targetLineImages, mode) => {
         await this.setExampleOcrWorkerMode(worker, tesseract, mode);
         const recognized = [];
         for (let index = 0; index < pairs.length; index += 1) {
           const layoutIndex = index * 2;
-          const sourceResult = await worker.recognize(targetImage, { rectangle: this.getExampleOcrLineRectangle(lines, layoutIndex, rectangleResult) });
+          const sourceResult = await worker.recognize(targetLineImages[layoutIndex]);
           recognized.push(sourceResult?.data || {});
         }
         return recognized;
       };
-      const sourceLineResults = await recognizeSourceLines(image, 'line');
-      const sourceRawResults = await recognizeSourceLines(image, 'raw');
-      const contrastLineResults = await recognizeSourceLines(contrastImage, 'line');
-      const contrastRawResults = await recognizeSourceLines(contrastImage, 'raw');
-      const binaryLineResults = await recognizeSourceLines(binaryImage, 'line');
-      const binaryRawResults = await recognizeSourceLines(binaryImage, 'raw');
+      const sourceLineResults = await recognizeSourceLines(originalLineImages, 'line');
+      const sourceRawResults = await recognizeSourceLines(originalLineImages, 'raw');
+      const contrastLineResults = await recognizeSourceLines(contrastLineImages, 'line');
+      const contrastRawResults = await recognizeSourceLines(contrastLineImages, 'raw');
+      const binaryLineResults = await recognizeSourceLines(binaryLineImages, 'line');
+      const binaryRawResults = await recognizeSourceLines(binaryLineImages, 'raw');
       for (let index = 0; index < pairs.length; index += 1) {
         const layoutIndex = index * 2;
         const sourceVote = this.voteExampleOcrSourceImageFamilies(
@@ -9585,22 +9648,22 @@ class EnVocabApp {
         refined[index].sourceReviewRequired = Boolean(refined[index].sourceReviewRequired || sourceVote.reviewRequired || !sourceAccepted);
       }
       await worker.reinitialize('chi_sim', 1);
-      const recognizeTranslationLines = async (targetImage, mode) => {
+      const recognizeTranslationLines = async (targetLineImages, mode) => {
         await this.setExampleOcrWorkerMode(worker, tesseract, mode);
         const recognized = [];
         for (let index = 0; index < pairs.length; index += 1) {
           const layoutIndex = index * 2 + 1;
-          const translationResult = await worker.recognize(targetImage, { rectangle: this.getExampleOcrLineRectangle(lines, layoutIndex, rectangleResult) });
+          const translationResult = await worker.recognize(targetLineImages[layoutIndex]);
           recognized.push(translationResult?.data || {});
         }
         return recognized;
       };
-      const translationLineResults = await recognizeTranslationLines(image, 'line');
-      const translationRawResults = await recognizeTranslationLines(image, 'raw');
-      const contrastTranslationLineResults = await recognizeTranslationLines(contrastImage, 'line');
-      const contrastTranslationRawResults = await recognizeTranslationLines(contrastImage, 'raw');
-      const binaryTranslationLineResults = await recognizeTranslationLines(binaryImage, 'line');
-      const binaryTranslationRawResults = await recognizeTranslationLines(binaryImage, 'raw');
+      const translationLineResults = await recognizeTranslationLines(originalLineImages, 'line');
+      const translationRawResults = await recognizeTranslationLines(originalLineImages, 'raw');
+      const contrastTranslationLineResults = await recognizeTranslationLines(contrastLineImages, 'line');
+      const contrastTranslationRawResults = await recognizeTranslationLines(contrastLineImages, 'raw');
+      const binaryTranslationLineResults = await recognizeTranslationLines(binaryLineImages, 'line');
+      const binaryTranslationRawResults = await recognizeTranslationLines(binaryLineImages, 'raw');
       for (let index = 0; index < pairs.length; index += 1) {
         const layoutIndex = index * 2 + 1;
         const translationVote = this.voteExampleOcrTranslationImageFamilies(
