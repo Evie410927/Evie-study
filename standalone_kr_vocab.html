@@ -25338,6 +25338,20 @@ class KrVocabApp {
     return previous[right.length] / Math.max(left.length, right.length);
   }
 
+  isExampleOcrNearEquivalentCandidate(leftValue, rightValue, kind = 'source') {
+    const normalize = kind === 'translation'
+      ? value => this.normalizeExampleOcrTranslationText(value)
+      : value => this.normalizeExampleOcrSourceText(value);
+    const left = normalize(leftValue);
+    const right = normalize(rightValue);
+    if (!left || !right) return false;
+    if (left === right) return true;
+    const leftLength = Array.from(left).length;
+    const rightLength = Array.from(right).length;
+    const lengthRatio = Math.min(leftLength, rightLength) / Math.max(leftLength, rightLength);
+    return lengthRatio >= 0.78 && this.getExampleOcrTextDifferenceRatio(left, right) <= 0.18;
+  }
+
   isSafeExampleOcrTranslationRefinement(layoutLine, refinedText, refinedConfidence, consensus = null) {
     const original = this.normalizeExampleOcrLine(layoutLine?.text);
     const refined = this.normalizeExampleOcrLine(refinedText);
@@ -25346,7 +25360,8 @@ class KrVocabApp {
     const originalConfidence = typeof layoutLine?.confidence === 'number' ? layoutLine.confidence : NaN;
     const candidateConfidence = typeof refinedConfidence === 'number' ? refinedConfidence : NaN;
     if (consensus?.strongConsensus === true && Number(consensus?.consensusFamilySupport || 0) >= 2) {
-      if (lengthRatio < 0.55 || lengthRatio > 1.65 || this.getExampleOcrTranslationQualityScore(refined) < 0.45) return false;
+      const hanCount = (refined.match(/[\u3400-\u4dbf\u4e00-\u9fff]/g) || []).length;
+      if (hanCount < 2 || this.getExampleOcrTranslationQualityScore(refined) < 0.45) return false;
       return !Number.isFinite(originalConfidence) || !Number.isFinite(candidateConfidence) || candidateConfidence >= originalConfidence - 18;
     }
     if (lengthRatio < 0.8 || lengthRatio > 1.2 || this.getExampleOcrTextDifferenceRatio(original, refined) > 0.18) return false;
@@ -25365,7 +25380,7 @@ class KrVocabApp {
     const originalConfidence = typeof layoutLine?.confidence === 'number' ? layoutLine.confidence : NaN;
     const candidateConfidence = typeof refinedConfidence === 'number' ? refinedConfidence : NaN;
     if (consensus?.strongConsensus === true && Number(consensus?.consensusFamilySupport || 0) >= 2) {
-      if (lengthRatio < 0.55 || lengthRatio > 1.65 || this.getExampleOcrSourceQualityScore(refined) < 0.35) return false;
+      if (Array.from(refined).length < 3 || this.getExampleOcrSourceQualityScore(refined) < 0.45) return false;
       return !Number.isFinite(originalConfidence) || !Number.isFinite(candidateConfidence) || candidateConfidence >= originalConfidence - 18;
     }
     if (lengthRatio < 0.8 || lengthRatio > 1.2 || this.getExampleOcrTextDifferenceRatio(original, refined) > 0.18) return false;
@@ -25438,26 +25453,35 @@ class KrVocabApp {
       }
       if (character === '\ufffd') suspiciousCount += 1;
     });
-    return (targetCount + supportiveCount - suspiciousCount * 1.5) / characters.length;
+    return (targetCount + supportiveCount - suspiciousCount * 1.5) / Math.max(1, targetCount + supportiveCount + suspiciousCount);
   }
 
   selectExampleOcrSourceConsensus(families) {
-    const groups = new Map();
+    const candidates = [];
     (Array.isArray(families) ? families : []).forEach((family, familyIndex) => {
       [family?.line, family?.raw].forEach(candidateValue => {
         const text = this.normalizeExampleOcrSourceText(candidateValue);
         if (!text || !this.isExampleOcrSourceLine(text, true)) return;
-        const group = groups.get(text) || { text, count: 0, families: new Set(), quality: this.getExampleOcrSourceQualityScore(text) };
-        group.count += 1;
-        group.families.add(familyIndex);
-        groups.set(text, group);
+        candidates.push({ text, familyIndex, quality: this.getExampleOcrSourceQualityScore(text) });
       });
     });
-    const ranked = Array.from(groups.values()).sort((left, right) =>
+    const ranked = candidates.map(candidate => {
+      const supporters = candidates.filter(other => this.isExampleOcrNearEquivalentCandidate(candidate.text, other.text, 'source'));
+      const exactSupporters = candidates.filter(other => other.text === candidate.text);
+      return {
+        ...candidate,
+        families: new Set(supporters.map(other => other.familyIndex)),
+        exactFamilies: new Set(exactSupporters.map(other => other.familyIndex)),
+        exactSupportCount: exactSupporters.length,
+        supportCount: supporters.length
+      };
+    }).sort((left, right) =>
       right.families.size - left.families.size
-      || right.count - left.count
       || right.quality - left.quality
+      || right.exactFamilies.size - left.exactFamilies.size
+      || right.exactSupportCount - left.exactSupportCount
       || right.text.length - left.text.length
+      || right.supportCount - left.supportCount
     );
     const best = ranked[0] || null;
     const consensusFamilySupport = best?.families?.size || 0;
@@ -25465,7 +25489,7 @@ class KrVocabApp {
       text: best?.text || '',
       strongConsensus: consensusFamilySupport >= 2,
       consensusFamilySupport,
-      candidateCount: groups.size
+      candidateCount: new Set(candidates.map(candidate => candidate.text)).size
     };
   }
 
@@ -25622,26 +25646,35 @@ class KrVocabApp {
       else if (/[A-Za-z\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u3040-\u30ff\ufffd]/.test(character)) suspiciousCount += 1;
       else if (!/[\s\d\u3000-\u303f\uff00-\uffef.,!?;:()\[\]{}'"%+\-]/.test(character)) suspiciousCount += 0.5;
     });
-    return (hanCount - suspiciousCount * 1.5) / characters.length;
+    return (hanCount - suspiciousCount * 1.5) / Math.max(1, hanCount + suspiciousCount);
   }
 
   selectExampleOcrTranslationConsensus(families) {
-    const groups = new Map();
+    const candidates = [];
     (Array.isArray(families) ? families : []).forEach((family, familyIndex) => {
       [family?.line, family?.raw].forEach(candidateValue => {
         const text = this.normalizeExampleOcrTranslationText(candidateValue);
         if (!text || !this.isExampleOcrTranslationLine(text) || this.isExampleOcrSourceLine(text, true)) return;
-        const group = groups.get(text) || { text, count: 0, families: new Set(), quality: this.getExampleOcrTranslationQualityScore(text) };
-        group.count += 1;
-        group.families.add(familyIndex);
-        groups.set(text, group);
+        candidates.push({ text, familyIndex, quality: this.getExampleOcrTranslationQualityScore(text) });
       });
     });
-    const ranked = Array.from(groups.values()).sort((left, right) =>
+    const ranked = candidates.map(candidate => {
+      const supporters = candidates.filter(other => this.isExampleOcrNearEquivalentCandidate(candidate.text, other.text, 'translation'));
+      const exactSupporters = candidates.filter(other => other.text === candidate.text);
+      return {
+        ...candidate,
+        families: new Set(supporters.map(other => other.familyIndex)),
+        exactFamilies: new Set(exactSupporters.map(other => other.familyIndex)),
+        exactSupportCount: exactSupporters.length,
+        supportCount: supporters.length
+      };
+    }).sort((left, right) =>
       right.families.size - left.families.size
-      || right.count - left.count
       || right.quality - left.quality
+      || right.exactFamilies.size - left.exactFamilies.size
+      || right.exactSupportCount - left.exactSupportCount
       || right.text.length - left.text.length
+      || right.supportCount - left.supportCount
     );
     const best = ranked[0] || null;
     const consensusFamilySupport = best?.families?.size || 0;
@@ -25649,7 +25682,7 @@ class KrVocabApp {
       text: best?.text || '',
       strongConsensus: consensusFamilySupport >= 2,
       consensusFamilySupport,
-      candidateCount: groups.size
+      candidateCount: new Set(candidates.map(candidate => candidate.text)).size
     };
   }
 
@@ -25713,7 +25746,12 @@ class KrVocabApp {
     }
     let workerLanguageChanged = false;
     try {
-      const refined = pairs.map(() => ({ example: '', trans: '' }));
+      const refined = pairs.map(pair => ({
+        example: this.normalizeExampleOcrSourceText(pair?.example),
+        trans: this.normalizeExampleOcrTranslationText(pair?.trans),
+        sourceReviewRequired: Boolean(pair?.sourceReviewRequired ?? pair?.reviewRequired),
+        translationReviewRequired: Boolean(pair?.translationReviewRequired)
+      }));
       const contrastImage = await this.createExampleOcrImageVariant(image, 'contrast');
       const binaryImage = await this.createExampleOcrImageVariant(image, 'binary');
       await worker.reinitialize(this.EXAMPLE_OCR_LANGUAGES[0], 1);
@@ -25749,9 +25787,9 @@ class KrVocabApp {
           sourceLineResults[index], sourceRawResults[index], contrastLineResults[index],
           contrastRawResults[index], binaryLineResults[index], binaryRawResults[index]
         ].map(candidate => Number(candidate?.confidence) || 0));
-        if (!this.isSafeExampleOcrSourceRefinement(lines[layoutIndex], sourceVote.text, sourceConfidence, sourceVote)) return [];
-        refined[index].example = sourceVote.text;
-        refined[index].sourceReviewRequired = sourceVote.reviewRequired;
+        const sourceAccepted = this.isSafeExampleOcrSourceRefinement(lines[layoutIndex], sourceVote.text, sourceConfidence, sourceVote);
+        if (sourceAccepted) refined[index].example = sourceVote.text;
+        refined[index].sourceReviewRequired = Boolean(refined[index].sourceReviewRequired || sourceVote.reviewRequired || !sourceAccepted);
       }
       await worker.reinitialize('chi_sim', 1);
       const recognizeTranslationLines = async (targetImage, mode) => {
@@ -25785,9 +25823,9 @@ class KrVocabApp {
           translationLineResults[index], translationRawResults[index], contrastTranslationLineResults[index],
           contrastTranslationRawResults[index], binaryTranslationLineResults[index], binaryTranslationRawResults[index]
         ].map(candidate => Number(candidate?.confidence) || 0));
-        if (!this.isSafeExampleOcrTranslationRefinement(lines[layoutIndex], translationVote.text, refinedConfidence, translationVote)) return [];
-        refined[index].trans = translationVote.text;
-        refined[index].translationReviewRequired = translationVote.reviewRequired;
+        const translationAccepted = this.isSafeExampleOcrTranslationRefinement(lines[layoutIndex], translationVote.text, refinedConfidence, translationVote);
+        if (translationAccepted) refined[index].trans = translationVote.text;
+        refined[index].translationReviewRequired = Boolean(refined[index].translationReviewRequired || translationVote.reviewRequired || !translationAccepted);
       }
       return refined;
     } catch (error) {
@@ -25808,12 +25846,14 @@ class KrVocabApp {
   fillExampleOcrPairs(pairs) {
     const editor = document.getElementById('examplePairsEditor');
     if (!editor) return 0;
-    const completePairs = (Array.isArray(pairs) ? pairs : []).map(pair => ({
+    const normalizedPairs = (Array.isArray(pairs) ? pairs : []).map(pair => ({
       example: this.normalizeExampleOcrLine(pair?.example),
       trans: this.normalizeExampleOcrLine(pair?.trans),
       sourceReviewRequired: Boolean(pair?.sourceReviewRequired ?? pair?.reviewRequired),
       translationReviewRequired: Boolean(pair?.translationReviewRequired)
     })).filter(pair => pair.example && pair.trans);
+    const completePairs = normalizedPairs.filter(pair => this.isSafeExampleOcrPairForDraft(pair));
+    this._lastExampleOcrRejectedPairCount = normalizedPairs.length - completePairs.length;
     const emptyRows = Array.from(editor.querySelectorAll('.example-pair-row')).filter(row => {
       const source = row.querySelector('.example-source-input');
       const translation = row.querySelector('.example-translation-input');
@@ -25850,6 +25890,32 @@ class KrVocabApp {
     return filled;
   }
 
+  getExampleOcrMeaningfulLength(value) {
+    return Array.from(String(value || '')).filter(character => /[A-Za-z0-9\u1100-\u11ff\u3130-\u318f\u3040-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]/.test(character)).length;
+  }
+
+  isExampleOcrSourceScriptClean(value) {
+    const text = this.normalizeExampleOcrSourceText(value);
+    const hasHangul = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/.test(text);
+    const hasKana = /[\u3040-\u30ff\u31f0-\u31ff]/.test(text);
+    const hasHan = /[\u3400-\u4dbf\u4e00-\u9fff]/.test(text);
+    const hasLatin = /[A-Za-z]/.test(text);
+    if (this.RESOURCE_LANGUAGE === 'kr') return hasHangul && !hasKana && !hasHan;
+    if (this.RESOURCE_LANGUAGE === 'en') return hasLatin && !hasHangul && !hasKana && !hasHan;
+    return hasKana && !hasHangul;
+  }
+
+  isSafeExampleOcrPairForDraft(pair) {
+    const source = this.normalizeExampleOcrSourceText(pair?.example);
+    const translation = this.normalizeExampleOcrTranslationText(pair?.trans);
+    if (!source || !translation || !this.isExampleOcrSourceScriptClean(source)) return false;
+    if (!this.isExampleOcrTranslationLine(translation) || /[\u1100-\u11ff\u3130-\u318f\u3040-\u30ff\u31f0-\u31ff\uac00-\ud7af]/.test(translation)) return false;
+    const sourceLength = this.getExampleOcrMeaningfulLength(source);
+    const translationLength = this.getExampleOcrMeaningfulLength(translation);
+    const lengthRatio = translationLength / Math.max(1, sourceLength);
+    return sourceLength >= 2 && translationLength >= 2 && lengthRatio >= 0.22 && lengthRatio <= 3.4;
+  }
+
   isExampleOcrBatchActive(batchId) {
     const modal = document.getElementById('wordModal');
     return Boolean(batchId && this._exampleOcrBatchId === batchId && modal?.classList.contains('active'));
@@ -25877,6 +25943,7 @@ class KrVocabApp {
     let successFiles = 0;
     let failedFiles = 0;
     let reviewRequiredPairs = 0;
+    let rejectedPairs = 0;
     try {
       const tesseract = await this.loadExampleOcrLibrary();
       if (!this.isExampleOcrBatchActive(batchId)) return false;
@@ -25922,6 +25989,7 @@ class KrVocabApp {
             translationReviewRequired: Boolean(pair?.translationReviewRequired)
           }));
           const inserted = this.fillExampleOcrPairs(pairs);
+          rejectedPairs += Number(this._lastExampleOcrRejectedPairCount || 0);
           if (inserted > 0) {
             insertedPairs += inserted;
             reviewRequiredPairs += Number(this._lastExampleOcrReviewCount || 0);
@@ -25937,12 +26005,15 @@ class KrVocabApp {
       if (!this.isExampleOcrBatchActive(batchId)) return false;
       if (insertedPairs > 0) {
         const reviewHint = reviewRequiredPairs ? `，其中 ${reviewRequiredPairs} 处候选存在分歧，请重点核对黄色输入框` : '';
-        const summary = `已按顺序填入 ${insertedPairs} 组例句（成功 ${successFiles} 张${failedFiles ? `，未识别 ${failedFiles} 张` : ''}${reviewHint}），请核对后保存`;
+        const rejectedHint = rejectedPairs ? `，已跳过 ${rejectedPairs} 组文字混杂或不完整结果` : '';
+        const summary = `已按顺序填入 ${insertedPairs} 组例句（成功 ${successFiles} 张${failedFiles ? `，未识别 ${failedFiles} 张` : ''}${rejectedHint}${reviewHint}），请核对后保存`;
         this.updateExampleOcrStatus(summary, failedFiles || reviewRequiredPairs ? 'working' : 'success');
         this.showToast(`✅ ${summary}`);
         return true;
       }
-      const message = '没有识别到完整的“外文原句 + 中文翻译”组合，请裁剪清晰后重试';
+      const message = rejectedPairs
+        ? `识别结果存在文字混杂或明显缺失，已安全跳过 ${rejectedPairs} 组，请裁剪清晰后重试`
+        : '没有识别到完整的“外文原句 + 中文翻译”组合，请裁剪清晰后重试';
       this.updateExampleOcrStatus(message, 'error');
       this.showToast(message);
       return false;

@@ -1004,6 +1004,8 @@ class VocabAppTester:
             'voteExampleOcrSourceImageFamilies(originalValue, originalLineValue, originalRawValue, contrastLineValue, contrastRawValue, binaryLineValue, binaryRawValue) {',
             'getExampleOcrSourceQualityScore(value) {',
             'selectExampleOcrSourceConsensus(families) {',
+            "isExampleOcrNearEquivalentCandidate(leftValue, rightValue, kind = 'source') {",
+            'exactFamilies: new Set(exactSupporters.map(other => other.familyIndex)),',
             'voteExampleOcrTranslationImageFamily(originalValue, lineValue, rawValue) {',
             'voteExampleOcrTranslationImageFamilies(originalValue, originalLineValue, originalRawValue, contrastLineValue, contrastRawValue, binaryLineValue, binaryRawValue) {',
             'getExampleOcrTranslationQualityScore(value) {',
@@ -1022,6 +1024,10 @@ class VocabAppTester:
             '[anchorCharacters.length - 1, anchorCharacters.length, anchorCharacters.length + 1]',
             'rankedCandidates[1]?.score === rankedCandidates[0].score',
             'this.anchorExampleOcrSourceToCurrentWord(pair?.example)',
+            'isSafeExampleOcrPairForDraft(pair) {',
+            'this._lastExampleOcrRejectedPairCount = normalizedPairs.length - completePairs.length;',
+            'refined[index].sourceReviewRequired = Boolean(refined[index].sourceReviewRequired || sourceVote.reviewRequired || !sourceAccepted);',
+            'refined[index].translationReviewRequired = Boolean(refined[index].translationReviewRequired || translationVote.reviewRequired || !translationAccepted);',
             'for (let index = 0; index < validation.files.length; index += 1) {',
             'const row = emptyRows.shift() || this.addExamplePairRow(null, false);',
             'if (!source || !translation || source.value.trim() || translation.value.trim()) return;',
@@ -7906,6 +7912,28 @@ class VocabAppTester:
                       ]}]}]}},
                       mixedPairs
                     );
+                    let isolatedFieldLanguage = null;
+                    const isolatedFieldBadSource = isKr
+                      ? '铅习填·六 겉옷 하나 챙겨 다녀.'
+                      : (isEn ? 'support 韓文 contamination.' : '最近、한국어が混ざった。');
+                    const isolatedFieldWorker = {
+                      reinitialize: async language => { isolatedFieldLanguage = language; },
+                      setParameters: async () => {},
+                      recognize: async () => ({data:{
+                        text: isolatedFieldLanguage === 'chi_sim' ? correctTransOne : isolatedFieldBadSource,
+                        confidence:94
+                      }})
+                    };
+                    const isolatedFieldRefined = await app.refineExampleOcrPairsByLanguage(
+                      isolatedFieldWorker,
+                      {PSM:{SINGLE_BLOCK:'6', SINGLE_LINE:'7', RAW_LINE:'13'}},
+                      new Blob(['image'], {type:'image/png'}),
+                      {data:{width:720, height:60, blocks:[{paragraphs:[{lines:[
+                        {text:sourceOne, confidence:90, bbox:{x0:10,y0:0,x1:610,y1:24}},
+                        {text:'鹿弄刑弄。', confidence:88, bbox:{x0:10,y0:30,x1:610,y1:54}}
+                      ]}]}]}},
+                      [{example:sourceOne, trans:'鹿弄刑弄。'}]
+                    );
                     const wordInput = document.getElementById('inputWord');
                     const previousWordValue = wordInput?.value || '';
                     const anchorWord = isKr ? '얹혀살다' : (isEn ? 'support' : '支える');
@@ -8035,6 +8063,53 @@ class VocabAppTester:
                       {line:'一看气氛不对，他就转身走了。', raw:'发现气氛不对劲，他马上离开了。'},
                       {line:'气氛变得不对劲，他悄悄离开了。', raw:'感觉情况不太对，他就先走了。'}
                     ]);
+                    const reportedKoreanSource = isKr
+                      ? '요즘 아침저녁으로 날씨가 썰렁하니까 겉옷 하나 챙겨 다녀.'
+                      : (isEn ? 'It feels chilly in the morning and evening, so bring a jacket.' : '朝晩は肌寒いから、上着を一枚持っていって。');
+                    const reportedCorruptSource = isKr
+                      ? '铅习填·六 겉옷 하나 챙겨 다녀.'
+                      : (isEn ? 'It feels 朝晩 chilly, so bring a jacket.' : '朝晩は한국어、上着を持っていって。');
+                    const reportedSourceVariant = reportedKoreanSource.replace(/[。.]$/, '');
+                    const reportedSourceVote = app.voteExampleOcrSourceImageFamilies(
+                      reportedCorruptSource,
+                      reportedCorruptSource,
+                      reportedCorruptSource,
+                      reportedKoreanSource,
+                      reportedSourceVariant,
+                      reportedSourceVariant,
+                      reportedKoreanSource
+                    );
+                    const reportedChineseTranslation = '我讲了个玩笑，却没人笑，气氛一下冷了下来。';
+                    const reportedChineseVariantOne = '我讲了个玩笑，却没人笑，气氛冷了下来。';
+                    const reportedChineseVariantTwo = '我讲了个玩笑，却没人笑，气氛一下冷下来。';
+                    const reportedChineseVariantThree = '我讲了个玩笑，却没人笑，气氛一下冷了下去。';
+                    const reportedTranslationVote = app.voteExampleOcrTranslationImageFamilies(
+                      '鹿弄刑弄。',
+                      '鹿弄刑弄。',
+                      '鹿弄刑弄。',
+                      reportedChineseTranslation,
+                      reportedChineseVariantOne,
+                      reportedChineseVariantTwo,
+                      reportedChineseVariantThree
+                    );
+                    const reportedTranslationSafe = app.isSafeExampleOcrTranslationRefinement(
+                      {text:'鹿弄刑弄。', confidence:90},
+                      reportedTranslationVote.text,
+                      94,
+                      reportedTranslationVote
+                    );
+                    const cleanPairAccepted = app.isSafeExampleOcrPairForDraft({
+                      example:reportedKoreanSource,
+                      trans:'最近早晚天气有点凉，带件外套吧。'
+                    });
+                    const mixedScriptPairRejected = !app.isSafeExampleOcrPairForDraft({
+                      example:reportedCorruptSource,
+                      trans:'最近早晚天气有点凉，带件外套吧。'
+                    });
+                    const catastrophicShortTranslationRejected = !app.isSafeExampleOcrPairForDraft({
+                      example:reportedKoreanSource,
+                      trans:'鹿弄。'
+                    });
                     app.openWordModal();
                     const reviewFillCount = app.fillExampleOcrPairs([{
                       example:sourceOne,
@@ -8081,7 +8156,7 @@ class VocabAppTester:
                       reportedKoreanAdverbRecovered: !isKr || (performanceVote?.text === performanceCorrect && performanceVote?.reviewRequired === true),
                       reportedSevereSourceCorruptionRecovered: severeSourceVote?.text === severeSourceCorrect
                         && severeSourceVote?.strongConsensus === true
-                        && severeSourceVote?.consensusFamilySupport === 2
+                        && severeSourceVote?.consensusFamilySupport >= 2
                         && severeSourceSafe === true,
                       sourceLanguageScriptQualityRejectsCorruption: corruptSourceVote?.strongConsensus === true
                         && corruptSourceRejected === true,
@@ -8094,6 +8169,18 @@ class VocabAppTester:
                         && severeChineseSafe === true,
                       noCrossFamilyConsensusSafelyFallsBack: noConsensusVote?.strongConsensus === false
                         && noConsensusVote?.consensusFamilySupport === 1,
+                      nearEquivalentCompleteSentenceConsensus: reportedSourceVote?.text === reportedKoreanSource
+                        && reportedSourceVote?.strongConsensus === true
+                        && reportedTranslationVote?.text === reportedChineseTranslation
+                        && reportedTranslationVote?.strongConsensus === true
+                        && reportedTranslationSafe === true,
+                      unsafeSourceDoesNotDiscardSafeTranslation: isolatedFieldRefined.length === 1
+                        && isolatedFieldRefined[0]?.example === sourceOne
+                        && isolatedFieldRefined[0]?.trans === correctTransOne
+                        && isolatedFieldRefined[0]?.sourceReviewRequired === true,
+                      finalPairSafetyRejectsReportedCorruption: cleanPairAccepted
+                        && mixedScriptPairRejected
+                        && catastrophicShortTranslationRejected,
                       bothReviewFieldsMarked,
                       sourceEditClearsOnlySourceReview,
                       translationEditClearsTranslationReview,

@@ -316,14 +316,20 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         fail(errors, "例句 OCR 必须声明原图、高对比和 Otsu 黑白三个外文/中文图像家族")
     if ocr_contract.get("lineCropPolicy") != "use-full-image-width-and-neighbor-bounded-vertical-padding-for-each-reliable-layout-line":
         fail(errors, "例句 OCR 单语言逐行复核必须使用全图宽度并只按相邻行限制垂直边界")
-    if ocr_contract.get("lineVariantVoting") != "source-and-translation-flat-consensus-across-independent-image-families-without-defaulting-to-the-mixed-layout-result":
+    if ocr_contract.get("lineVariantVoting") != "source-and-translation-near-equivalent-sentence-consensus-across-independent-image-families-without-defaulting-to-the-mixed-layout-result":
         fail(errors, "例句 OCR 外文与中文都必须跨独立图像家族做扁平候选共识，不能默认退回首轮混合识别")
+    if ocr_contract.get("lineConsensusClustering") != "group-script-valid-candidates-with-edit-distance-ratio-at-most-0.18-and-rank-within-cluster-by-exact-family-support-then-completeness":
+        fail(errors, "例句 OCR 跨图像家族候选必须按安全近似完整句聚类，并在同等支持下优先完整候选")
     if ocr_contract.get("sourceConsensusSafety") != "allow-large-difference-from-mixed-layout-only-when-a-normalized-source-candidate-is-supported-by-at-least-two-image-families-and-passes-language-script-quality":
         fail(errors, "例句 OCR 只有至少两个图像家族支持且通过当前语言文字质量的外文句才允许大幅覆盖首轮结果")
     if ocr_contract.get("translationConsensusSafety") != "allow-large-difference-from-mixed-layout-only-when-a-normalized-translation-candidate-is-supported-by-at-least-two-image-families":
         fail(errors, "例句 OCR 只有至少两个图像家族支持相同规范化中文句时才允许大幅覆盖首轮结果")
     if ocr_contract.get("currentWordContextAnchor") != "correct-one-unique-best-single-edit-substitution-insertion-or-deletion-ocr-near-match-ranked-by-safe-start-and-shared-edges-using-current-word-or-korean-stem-without-hardcoded-replacements":
         fail(errors, "例句 OCR 当前词条锚点必须只校正词首安全且首尾一致度唯一最高的一次替换、漏字或多字候选")
+    if ocr_contract.get("lineRefinementFallback") != "resolve-each-source-and-translation-field-independently-so-one-unsafe-field-never-discards-safe-refinements-from-other-fields":
+        fail(errors, "例句 OCR 必须按单字段独立采用或回退，不能因一处失败丢弃同图其他安全结果")
+    if ocr_contract.get("finalPairSafety") != "reject-before-draft-fill-when-source-script-is-contaminated-or-source-translation-lengths-are-catastrophically-imbalanced":
+        fail(errors, "例句 OCR 写入草稿前必须拒绝外文脚本污染与原译文长度灾难性失衡")
     if ocr_contract.get("lineVariantReview") != "mark-source-or-translation-draft-for-review-when-corresponding-image-family-candidates-disagree":
         fail(errors, "例句 OCR 图像家族候选分歧时必须只标记对应原句或译文草稿")
     ocr_button = parser.elements_by_id.get(ocr_contract["buttonId"])
@@ -393,6 +399,8 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "voteExampleOcrSourceImageFamilies(originalValue, originalLineValue, originalRawValue, contrastLineValue, contrastRawValue, binaryLineValue, binaryRawValue)",
         "getExampleOcrSourceQualityScore(value)",
         "selectExampleOcrSourceConsensus(families)",
+        "isExampleOcrNearEquivalentCandidate(leftValue, rightValue, kind = 'source')",
+        "exactFamilies: new Set(exactSupporters.map(other => other.familyIndex))",
         "this.isSafeExampleOcrSourceRefinement(lines[layoutIndex], sourceVote.text, sourceConfidence, sourceVote)",
         "voteExampleOcrTranslationImageFamily(originalValue, lineValue, rawValue)",
         "voteExampleOcrTranslationImageFamilies(originalValue, originalLineValue, originalRawValue, contrastLineValue, contrastRawValue, binaryLineValue, binaryRawValue)",
@@ -412,6 +420,10 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "[anchorCharacters.length - 1, anchorCharacters.length, anchorCharacters.length + 1]",
         "rankedCandidates[1]?.score === rankedCandidates[0].score",
         "this.anchorExampleOcrSourceToCurrentWord(pair?.example)",
+        "isSafeExampleOcrPairForDraft(pair)",
+        "this._lastExampleOcrRejectedPairCount = normalizedPairs.length - completePairs.length",
+        "refined[index].sourceReviewRequired = Boolean(refined[index].sourceReviewRequired || sourceVote.reviewRequired || !sourceAccepted)",
+        "refined[index].translationReviewRequired = Boolean(refined[index].translationReviewRequired || translationVote.reviewRequired || !translationAccepted)",
     )
     for token in required_ocr_tokens:
         if token not in content:
