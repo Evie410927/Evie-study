@@ -312,12 +312,12 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
             fail(errors, f"{relative_path}: 词条编辑首次交互直接保存契约缺少 {token}")
 
     ocr_contract = contract["uiContracts"]["wordEditorExampleImageOcr"]
-    if ocr_contract.get("sourceImageVariants") != ["original", "grayscale-high-contrast", "otsu-binary"]:
-        fail(errors, "例句 OCR 必须声明原图、高对比和 Otsu 黑白三个外文图像家族")
-    if ocr_contract.get("sourceVariantVoting") != "vote-within-each-image-family-then-vote-across-independent-image-families":
-        fail(errors, "例句 OCR 必须先在图像家族内形成候选，再跨独立图像家族投票")
-    if ocr_contract.get("sourceVariantReview") != "mark-source-draft-for-review-when-image-family-candidates-disagree":
-        fail(errors, "例句 OCR 图像家族候选分歧时必须标记原句草稿供用户核对")
+    if ocr_contract.get("lineImageVariants") != ["original", "grayscale-high-contrast", "otsu-binary"]:
+        fail(errors, "例句 OCR 必须声明原图、高对比和 Otsu 黑白三个外文/中文图像家族")
+    if ocr_contract.get("lineVariantVoting") != "source-and-translation-vote-within-each-image-family-then-across-independent-image-families":
+        fail(errors, "例句 OCR 外文与中文必须先在各自图像家族内形成候选，再跨独立图像家族投票")
+    if ocr_contract.get("lineVariantReview") != "mark-source-or-translation-draft-for-review-when-corresponding-image-family-candidates-disagree":
+        fail(errors, "例句 OCR 图像家族候选分歧时必须只标记对应原句或译文草稿")
     ocr_button = parser.elements_by_id.get(ocr_contract["buttonId"])
     ocr_file_button = parser.elements_by_id.get(ocr_contract["fileButtonId"])
     ocr_input = parser.elements_by_id.get(ocr_contract["fileInputId"])
@@ -383,8 +383,11 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "voteExampleOcrSource(originalValue, lineValue, rawValue)",
         "voteExampleOcrSourceImageFamily(originalValue, lineValue, rawValue)",
         "voteExampleOcrSourceImageFamilies(originalValue, originalLineValue, originalRawValue, contrastLineValue, contrastRawValue, binaryLineValue, binaryRawValue)",
+        "voteExampleOcrTranslationImageFamily(originalValue, lineValue, rawValue)",
+        "voteExampleOcrTranslationImageFamilies(originalValue, originalLineValue, originalRawValue, contrastLineValue, contrastRawValue, binaryLineValue, binaryRawValue)",
         "source.classList.add('ocr-review-required');",
-        "请重点核对黄色原句框",
+        "translation.classList.add('ocr-review-required');",
+        "请重点核对黄色输入框",
         "worker.reinitialize(this.EXAMPLE_OCR_LANGUAGES[0], 1)",
         "anchorExampleOcrSourceToCurrentWord(sourceValue)",
         "this.anchorExampleOcrSourceToCurrentWord(pair?.example)",

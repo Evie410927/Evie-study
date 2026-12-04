@@ -1002,8 +1002,11 @@ class VocabAppTester:
             'voteExampleOcrSource(originalValue, lineValue, rawValue) {',
             'voteExampleOcrSourceImageFamily(originalValue, lineValue, rawValue) {',
             'voteExampleOcrSourceImageFamilies(originalValue, originalLineValue, originalRawValue, contrastLineValue, contrastRawValue, binaryLineValue, binaryRawValue) {',
+            'voteExampleOcrTranslationImageFamily(originalValue, lineValue, rawValue) {',
+            'voteExampleOcrTranslationImageFamilies(originalValue, originalLineValue, originalRawValue, contrastLineValue, contrastRawValue, binaryLineValue, binaryRawValue) {',
             "source.classList.add('ocr-review-required');",
-            '请重点核对黄色原句框',
+            "translation.classList.add('ocr-review-required');",
+            '请重点核对黄色输入框',
             'worker.reinitialize(this.EXAMPLE_OCR_LANGUAGES[0], 1);',
             'anchorExampleOcrSourceToCurrentWord(sourceValue) {',
             'this.anchorExampleOcrSourceToCurrentWord(pair?.example)',
@@ -7843,6 +7846,7 @@ class VocabAppTester:
                   const isolatedWrongSourceTwo = isKr
                     ? '내가 너한테 얹혀살겠다는 것도 아닌데 왜 그렇게 걱정헤?'
                     : (isEn ? 'I am not asking you to supp0rt me, so why are you so worried?' : '君に養ってもらうつもりでもないのに、どうしてそんなに心配するの?');
+                  const isolatedWrongTransTwo = '我双不是要靠你养着，你干吗那么担心？';
                   const worker = {
                     reinitialize: async language => {
                       currentLanguage = language;
@@ -7856,10 +7860,12 @@ class VocabAppTester:
                       rectangleCalls.push(options?.rectangle || null);
                       if (currentLanguage === 'chi_sim') {
                         translationCalls += 1;
-                        const passIndex = translationCalls;
-                        if (passIndex === 1 || passIndex === 3) return {data:{text:correctTransOne, confidence:92}};
-                        if (passIndex === 2) return {data:{text:correctTransTwo, confidence:91}};
-                        return {data:{text:'我双不是要靠你养着，你干吗那么担心？', confidence:84}};
+                        const pairIndex = (translationCalls - 1) % 2;
+                        if (image?.ocrVariant === 'contrast' || image?.ocrVariant === 'binary') {
+                          return {data:{text:pairIndex === 0 ? correctTransOne : correctTransTwo, confidence:94}};
+                        }
+                        if (pairIndex === 0) return {data:{text:wrongTransOne, confidence:91}};
+                        return {data:{text:currentMode === '13' ? isolatedWrongTransTwo : correctTransTwo, confidence:currentMode === '13' ? 84 : 92}};
                       }
                       sourceCalls += 1;
                       const pairIndex = (sourceCalls - 1) % 2;
@@ -7920,19 +7926,39 @@ class VocabAppTester:
                     const performanceVote = isKr
                       ? app.voteExampleOcrSourceImageFamilies(performanceWrong, performanceWrong, performanceWrong, performanceCorrect, performanceCorrect, performanceCorrect, performanceCorrect)
                       : null;
+                    const interestWrong = '借的钱放久了会直产生利息嘛。';
+                    const interestCorrect = '借的钱放久了会一直产生利息嘛。';
+                    const interestVote = app.voteExampleOcrTranslationImageFamilies(
+                      interestWrong, interestWrong, interestWrong,
+                      interestCorrect, interestCorrect, interestCorrect, interestCorrect
+                    );
                     app.openWordModal();
-                    const reviewFillCount = app.fillExampleOcrPairs([{example:sourceOne, trans:correctTransOne, reviewRequired:true}]);
-                    const reviewInput = Array.from(document.querySelectorAll('.example-source-input')).find(input => input.value === sourceOne);
-                    const reviewMarked = reviewFillCount === 1
-                      && reviewInput?.classList.contains('ocr-review-required')
-                      && reviewInput?.dataset.ocrReviewRequired === 'true';
-                    if (reviewInput) {
-                      reviewInput.value += ' ';
-                      reviewInput.dispatchEvent(new Event('input', {bubbles:true}));
+                    const reviewFillCount = app.fillExampleOcrPairs([{
+                      example:sourceOne,
+                      trans:correctTransOne,
+                      sourceReviewRequired:true,
+                      translationReviewRequired:true
+                    }]);
+                    const reviewSourceInput = Array.from(document.querySelectorAll('.example-source-input')).find(input => input.value === sourceOne);
+                    const reviewTranslationInput = Array.from(document.querySelectorAll('.example-translation-input')).find(input => input.value === correctTransOne);
+                    const bothReviewFieldsMarked = reviewFillCount === 1
+                      && reviewSourceInput?.classList.contains('ocr-review-required')
+                      && reviewTranslationInput?.classList.contains('ocr-review-required')
+                      && app._lastExampleOcrReviewCount === 2;
+                    if (reviewSourceInput) {
+                      reviewSourceInput.value += ' ';
+                      reviewSourceInput.dispatchEvent(new Event('input', {bubbles:true}));
                     }
-                    const reviewClearedAfterEdit = Boolean(reviewInput)
-                      && !reviewInput.classList.contains('ocr-review-required')
-                      && !reviewInput.dataset.ocrReviewRequired;
+                    const sourceEditClearsOnlySourceReview = Boolean(reviewSourceInput && reviewTranslationInput)
+                      && !reviewSourceInput.classList.contains('ocr-review-required')
+                      && reviewTranslationInput.classList.contains('ocr-review-required');
+                    if (reviewTranslationInput) {
+                      reviewTranslationInput.value += ' ';
+                      reviewTranslationInput.dispatchEvent(new Event('input', {bubbles:true}));
+                    }
+                    const translationEditClearsTranslationReview = Boolean(reviewTranslationInput)
+                      && !reviewTranslationInput.classList.contains('ocr-review-required')
+                      && !reviewTranslationInput.dataset.ocrReviewRequired;
                     app.createExampleOcrImageVariant = originalVariantFunction;
                     done({
                       wrongChineseCorrected: refined.length === 2
@@ -7945,16 +7971,19 @@ class VocabAppTester:
                         && languageChanges[1] === 'chi_sim'
                         && JSON.stringify(languageChanges[2]) === JSON.stringify(app.EXAMPLE_OCR_LANGUAGES),
                       imageFamilyCandidatesUsed: refined.length === 2
-                        && refined[0]?.reviewRequired === true
+                        && refined[0]?.sourceReviewRequired === true
+                        && refined[0]?.translationReviewRequired === true
                         && refined[0]?.example === sourceOne,
                       reportedKoreanFutureEndingRecovered: !isKr || (futureVote?.text === futureCorrect && futureVote?.reviewRequired === true),
                       reportedKoreanAdverbRecovered: !isKr || (performanceVote?.text === performanceCorrect && performanceVote?.reviewRequired === true),
-                      reviewMarked,
-                      reviewClearedAfterEdit,
-                      singleLineRectanglesUsed: rectangleCalls.length === 16
+                      reportedChineseMissingCharacterRecovered: interestVote?.text === interestCorrect && interestVote?.reviewRequired === true,
+                      bothReviewFieldsMarked,
+                      sourceEditClearsOnlySourceReview,
+                      translationEditClearsTranslationReview,
+                      singleLineRectanglesUsed: rectangleCalls.length === 24
                         && rectangleCalls.every(rectangle => rectangle && rectangle.width > 600 && rectangle.height > 24),
-                      modesRestored: parameterModes.filter(mode => mode === '7').length === 4
-                        && parameterModes.filter(mode => mode === '13').length === 4
+                      modesRestored: parameterModes.filter(mode => mode === '7').length === 6
+                        && parameterModes.filter(mode => mode === '13').length === 6
                         && parameterModes[parameterModes.length - 1] === '6',
                       ambiguousLayoutSafelySkipped: Array.isArray(ambiguous) && ambiguous.length === 0
                         && languageChanges.length === 3,
@@ -7975,8 +8004,8 @@ class VocabAppTester:
                     and not example_ocr_single_language_refinement.get("error")
                     and all(value is True for value in example_ocr_single_language_refinement.values())
                 ),
-                f"[{lang_name}] 浏览器例句截图 OCR-多图像家族投票、真实韩文错字回归、核对标记与安全回退",
-                f"多图像家族投票、用户反馈错字回归或核对标记未正确工作: {example_ocr_single_language_refinement}",
+                f"[{lang_name}] 浏览器例句截图 OCR-外文与中文图像家族投票、真实错漏回归、双列核对标记与安全回退",
+                f"外文/中文图像家族投票、用户反馈错漏回归或双列核对标记未正确工作: {example_ocr_single_language_refinement}",
             )
 
             example_ocr_clipboard = driver.execute_async_script("""
