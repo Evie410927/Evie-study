@@ -314,8 +314,12 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
     ocr_contract = contract["uiContracts"]["wordEditorExampleImageOcr"]
     if ocr_contract.get("lineImageVariants") != ["original", "grayscale-high-contrast", "otsu-binary"]:
         fail(errors, "例句 OCR 必须声明原图、高对比和 Otsu 黑白三个外文/中文图像家族")
-    if ocr_contract.get("lineVariantVoting") != "source-and-translation-vote-within-each-image-family-then-across-independent-image-families":
-        fail(errors, "例句 OCR 外文与中文必须先在各自图像家族内形成候选，再跨独立图像家族投票")
+    if ocr_contract.get("lineCropPolicy") != "use-full-image-width-and-neighbor-bounded-vertical-padding-for-each-reliable-layout-line":
+        fail(errors, "例句 OCR 单语言逐行复核必须使用全图宽度并只按相邻行限制垂直边界")
+    if ocr_contract.get("lineVariantVoting") != "source-family-vote-and-translation-flat-consensus-across-independent-image-families-without-defaulting-to-the-mixed-layout-result":
+        fail(errors, "例句 OCR 中文翻译必须跨独立图像家族做扁平候选共识，不能默认退回首轮混合识别")
+    if ocr_contract.get("translationConsensusSafety") != "allow-large-difference-from-mixed-layout-only-when-a-normalized-translation-candidate-is-supported-by-at-least-two-image-families":
+        fail(errors, "例句 OCR 只有至少两个图像家族支持相同规范化中文句时才允许大幅覆盖首轮结果")
     if ocr_contract.get("lineVariantReview") != "mark-source-or-translation-draft-for-review-when-corresponding-image-family-candidates-disagree":
         fail(errors, "例句 OCR 图像家族候选分歧时必须只标记对应原句或译文草稿")
     ocr_button = parser.elements_by_id.get(ocr_contract["buttonId"])
@@ -385,6 +389,12 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "voteExampleOcrSourceImageFamilies(originalValue, originalLineValue, originalRawValue, contrastLineValue, contrastRawValue, binaryLineValue, binaryRawValue)",
         "voteExampleOcrTranslationImageFamily(originalValue, lineValue, rawValue)",
         "voteExampleOcrTranslationImageFamilies(originalValue, originalLineValue, originalRawValue, contrastLineValue, contrastRawValue, binaryLineValue, binaryRawValue)",
+        "getExampleOcrTranslationQualityScore(value)",
+        "selectExampleOcrTranslationConsensus(families)",
+        "const left = hasPageWidth ? 0",
+        "strongConsensus: consensus.strongConsensus",
+        "consensusFamilySupport: consensus.consensusFamilySupport",
+        "this.isSafeExampleOcrTranslationRefinement(lines[layoutIndex], translationVote.text, refinedConfidence, translationVote)",
         "source.classList.add('ocr-review-required');",
         "translation.classList.add('ocr-review-required');",
         "请重点核对黄色输入框",

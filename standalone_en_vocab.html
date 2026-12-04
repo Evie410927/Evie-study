@@ -8955,9 +8955,10 @@ class EnVocabApp {
       : verticalPadding;
     const pageWidth = Number(result?.data?.width);
     const pageHeight = Number(result?.data?.height);
-    const left = Math.max(0, Math.floor(x0 - horizontalPadding));
+    const hasPageWidth = Number.isFinite(pageWidth) && pageWidth > 0;
+    const left = hasPageWidth ? 0 : Math.max(0, Math.floor(x0 - horizontalPadding));
     const top = Math.max(0, Math.floor(y0 - topPadding));
-    const right = Number.isFinite(pageWidth) ? Math.min(pageWidth, Math.ceil(x1 + horizontalPadding)) : Math.ceil(x1 + horizontalPadding);
+    const right = hasPageWidth ? Math.ceil(pageWidth) : Math.ceil(x1 + horizontalPadding);
     const bottom = Number.isFinite(pageHeight) ? Math.min(pageHeight, Math.ceil(y1 + bottomPadding)) : Math.ceil(y1 + bottomPadding);
     return {
       left,
@@ -8984,14 +8985,18 @@ class EnVocabApp {
     return previous[right.length] / Math.max(left.length, right.length);
   }
 
-  isSafeExampleOcrTranslationRefinement(layoutLine, refinedText, refinedConfidence) {
+  isSafeExampleOcrTranslationRefinement(layoutLine, refinedText, refinedConfidence, consensus = null) {
     const original = this.normalizeExampleOcrLine(layoutLine?.text);
     const refined = this.normalizeExampleOcrLine(refinedText);
     if (!this.isExampleOcrTranslationLine(refined) || this.isExampleOcrSourceLine(refined, true)) return false;
     const lengthRatio = refined.length / Math.max(1, original.length);
-    if (lengthRatio < 0.8 || lengthRatio > 1.2 || this.getExampleOcrTextDifferenceRatio(original, refined) > 0.18) return false;
     const originalConfidence = typeof layoutLine?.confidence === 'number' ? layoutLine.confidence : NaN;
     const candidateConfidence = typeof refinedConfidence === 'number' ? refinedConfidence : NaN;
+    if (consensus?.strongConsensus === true && Number(consensus?.consensusFamilySupport || 0) >= 2) {
+      if (lengthRatio < 0.55 || lengthRatio > 1.65 || this.getExampleOcrTranslationQualityScore(refined) < 0.45) return false;
+      return !Number.isFinite(originalConfidence) || !Number.isFinite(candidateConfidence) || candidateConfidence >= originalConfidence - 18;
+    }
+    if (lengthRatio < 0.8 || lengthRatio > 1.2 || this.getExampleOcrTextDifferenceRatio(original, refined) > 0.18) return false;
     return !Number.isFinite(originalConfidence) || !Number.isFinite(candidateConfidence) || candidateConfidence >= originalConfidence - 8;
   }
 
@@ -9133,15 +9138,66 @@ class EnVocabApp {
     return this.voteExampleOcrCharacters(original, line, raw);
   }
 
+  getExampleOcrTranslationQualityScore(value) {
+    const text = this.normalizeExampleOcrTranslationText(value);
+    const characters = Array.from(text);
+    if (!characters.length) return Number.NEGATIVE_INFINITY;
+    let hanCount = 0;
+    let suspiciousCount = 0;
+    characters.forEach(character => {
+      if (/[\u3400-\u4dbf\u4e00-\u9fff]/.test(character)) hanCount += 1;
+      else if (/[A-Za-z\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u3040-\u30ff\ufffd]/.test(character)) suspiciousCount += 1;
+      else if (!/[\s\d\u3000-\u303f\uff00-\uffef.,!?;:()\[\]{}'"%+\-]/.test(character)) suspiciousCount += 0.5;
+    });
+    return (hanCount - suspiciousCount * 1.5) / characters.length;
+  }
+
+  selectExampleOcrTranslationConsensus(families) {
+    const groups = new Map();
+    (Array.isArray(families) ? families : []).forEach((family, familyIndex) => {
+      [family?.line, family?.raw].forEach(candidateValue => {
+        const text = this.normalizeExampleOcrTranslationText(candidateValue);
+        if (!text || !this.isExampleOcrTranslationLine(text) || this.isExampleOcrSourceLine(text, true)) return;
+        const group = groups.get(text) || { text, count: 0, families: new Set(), quality: this.getExampleOcrTranslationQualityScore(text) };
+        group.count += 1;
+        group.families.add(familyIndex);
+        groups.set(text, group);
+      });
+    });
+    const ranked = Array.from(groups.values()).sort((left, right) =>
+      right.families.size - left.families.size
+      || right.count - left.count
+      || right.quality - left.quality
+      || right.text.length - left.text.length
+    );
+    const best = ranked[0] || null;
+    const consensusFamilySupport = best?.families?.size || 0;
+    return {
+      text: best?.text || '',
+      strongConsensus: consensusFamilySupport >= 2,
+      consensusFamilySupport,
+      candidateCount: groups.size
+    };
+  }
+
   voteExampleOcrTranslationImageFamilies(originalValue, originalLineValue, originalRawValue, contrastLineValue, contrastRawValue, binaryLineValue, binaryRawValue) {
     const original = this.normalizeExampleOcrTranslationText(originalValue);
     const originalFamily = this.voteExampleOcrTranslationImageFamily(original, originalLineValue, originalRawValue);
     const contrastFamily = this.voteExampleOcrTranslationImageFamily(original, contrastLineValue, contrastRawValue);
     const binaryFamily = this.voteExampleOcrTranslationImageFamily(original, binaryLineValue, binaryRawValue);
-    let text = this.voteExampleOcrCharacters(originalFamily, contrastFamily, binaryFamily);
-    if (originalFamily && originalFamily === contrastFamily) text = originalFamily;
-    else if (originalFamily && originalFamily === binaryFamily) text = originalFamily;
-    else if (contrastFamily && contrastFamily === binaryFamily) text = contrastFamily;
+    const consensus = this.selectExampleOcrTranslationConsensus([
+      { line: originalLineValue, raw: originalRawValue },
+      { line: contrastLineValue, raw: contrastRawValue },
+      { line: binaryLineValue, raw: binaryRawValue }
+    ]);
+    let text = consensus.strongConsensus
+      ? consensus.text
+      : this.voteExampleOcrCharacters(originalFamily, contrastFamily, binaryFamily);
+    if (!consensus.strongConsensus) {
+      if (originalFamily && originalFamily === contrastFamily) text = originalFamily;
+      else if (originalFamily && originalFamily === binaryFamily) text = originalFamily;
+      else if (contrastFamily && contrastFamily === binaryFamily) text = contrastFamily;
+    }
     const observedCandidates = [
       originalFamily,
       contrastFamily,
@@ -9156,7 +9212,9 @@ class EnVocabApp {
     return {
       text,
       reviewRequired: new Set(observedCandidates).size > 1,
-      imageFamilyCandidates: [originalFamily, contrastFamily, binaryFamily]
+      imageFamilyCandidates: [originalFamily, contrastFamily, binaryFamily],
+      strongConsensus: consensus.strongConsensus,
+      consensusFamilySupport: consensus.consensusFamilySupport
     };
   }
 
@@ -9254,7 +9312,7 @@ class EnVocabApp {
           translationLineResults[index], translationRawResults[index], contrastTranslationLineResults[index],
           contrastTranslationRawResults[index], binaryTranslationLineResults[index], binaryTranslationRawResults[index]
         ].map(candidate => Number(candidate?.confidence) || 0));
-        if (!this.isSafeExampleOcrTranslationRefinement(lines[layoutIndex], translationVote.text, refinedConfidence)) return [];
+        if (!this.isSafeExampleOcrTranslationRefinement(lines[layoutIndex], translationVote.text, refinedConfidence, translationVote)) return [];
         refined[index].trans = translationVote.text;
         refined[index].translationReviewRequired = translationVote.reviewRequired;
       }

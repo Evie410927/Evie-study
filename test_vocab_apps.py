@@ -1004,6 +1004,11 @@ class VocabAppTester:
             'voteExampleOcrSourceImageFamilies(originalValue, originalLineValue, originalRawValue, contrastLineValue, contrastRawValue, binaryLineValue, binaryRawValue) {',
             'voteExampleOcrTranslationImageFamily(originalValue, lineValue, rawValue) {',
             'voteExampleOcrTranslationImageFamilies(originalValue, originalLineValue, originalRawValue, contrastLineValue, contrastRawValue, binaryLineValue, binaryRawValue) {',
+            'getExampleOcrTranslationQualityScore(value) {',
+            'selectExampleOcrTranslationConsensus(families) {',
+            'const left = hasPageWidth ? 0',
+            'strongConsensus: consensus.strongConsensus',
+            'consensusFamilySupport: consensus.consensusFamilySupport',
             "source.classList.add('ocr-review-required');",
             "translation.classList.add('ocr-review-required');",
             '请重点核对黄色输入框',
@@ -7881,7 +7886,7 @@ class VocabAppTester:
                       worker,
                       {PSM:{SINGLE_BLOCK:'6', SINGLE_LINE:'7'}},
                       new Blob(['image'], {type:'image/png'}),
-                      {data:{blocks}},
+                      {data:{blocks, width:720, height:120}},
                       mixedPairs
                     );
                     const ambiguous = await app.refineExampleOcrPairsByLanguage(
@@ -7932,6 +7937,28 @@ class VocabAppTester:
                       interestWrong, interestWrong, interestWrong,
                       interestCorrect, interestCorrect, interestCorrect, interestCorrect
                     );
+                    const severeChineseWrong = '含到皇约09.气一个对劲，他就悄悄溜走了。';
+                    const severeChineseCorrect = '气氛一不对劲，他就悄悄溜走了。';
+                    const severeChineseVote = app.voteExampleOcrTranslationImageFamilies(
+                      severeChineseWrong,
+                      '含到皇约09.气一个对劲，他就悄悄溜走了。',
+                      '含到皇约09气一个对劲，他就悄悄溜走了。',
+                      severeChineseCorrect,
+                      '气氛不对劲，他就悄悄溜走了。',
+                      severeChineseCorrect,
+                      '气氛一不对劲他就悄悄溜走了。'
+                    );
+                    const severeChineseSafe = app.isSafeExampleOcrTranslationRefinement(
+                      {text:severeChineseWrong, confidence:88},
+                      severeChineseVote.text,
+                      92,
+                      severeChineseVote
+                    );
+                    const noConsensusVote = app.selectExampleOcrTranslationConsensus([
+                      {line:'气氛不对劲，他便悄悄溜走了。', raw:'气氛不太对，他就悄悄地走了。'},
+                      {line:'一看气氛不对，他就转身走了。', raw:'发现气氛不对劲，他马上离开了。'},
+                      {line:'气氛变得不对劲，他悄悄离开了。', raw:'感觉情况不太对，他就先走了。'}
+                    ]);
                     app.openWordModal();
                     const reviewFillCount = app.fillExampleOcrPairs([{
                       example:sourceOne,
@@ -7977,11 +8004,17 @@ class VocabAppTester:
                       reportedKoreanFutureEndingRecovered: !isKr || (futureVote?.text === futureCorrect && futureVote?.reviewRequired === true),
                       reportedKoreanAdverbRecovered: !isKr || (performanceVote?.text === performanceCorrect && performanceVote?.reviewRequired === true),
                       reportedChineseMissingCharacterRecovered: interestVote?.text === interestCorrect && interestVote?.reviewRequired === true,
+                      reportedChineseSevereCorruptionRecovered: severeChineseVote?.text === severeChineseCorrect
+                        && severeChineseVote?.strongConsensus === true
+                        && severeChineseVote?.consensusFamilySupport === 2
+                        && severeChineseSafe === true,
+                      noCrossFamilyConsensusSafelyFallsBack: noConsensusVote?.strongConsensus === false
+                        && noConsensusVote?.consensusFamilySupport === 1,
                       bothReviewFieldsMarked,
                       sourceEditClearsOnlySourceReview,
                       translationEditClearsTranslationReview,
                       singleLineRectanglesUsed: rectangleCalls.length === 24
-                        && rectangleCalls.every(rectangle => rectangle && rectangle.width > 600 && rectangle.height > 24),
+                        && rectangleCalls.every(rectangle => rectangle && rectangle.left === 0 && rectangle.width === 720 && rectangle.height > 24),
                       modesRestored: parameterModes.filter(mode => mode === '7').length === 6
                         && parameterModes.filter(mode => mode === '13').length === 6
                         && parameterModes[parameterModes.length - 1] === '6',
@@ -8004,8 +8037,8 @@ class VocabAppTester:
                     and not example_ocr_single_language_refinement.get("error")
                     and all(value is True for value in example_ocr_single_language_refinement.values())
                 ),
-                f"[{lang_name}] 浏览器例句截图 OCR-外文与中文图像家族投票、真实错漏回归、双列核对标记与安全回退",
-                f"外文/中文图像家族投票、用户反馈错漏回归或双列核对标记未正确工作: {example_ocr_single_language_refinement}",
+                f"[{lang_name}] 浏览器例句截图 OCR-全宽逐行复核、跨图像家族中文共识、真实错漏回归与安全回退",
+                f"全宽矩形、中文跨家族共识、用户反馈错漏回归或安全回退未正确工作: {example_ocr_single_language_refinement}",
             )
 
             example_ocr_clipboard = driver.execute_async_script("""
