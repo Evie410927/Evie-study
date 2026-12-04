@@ -314,7 +314,7 @@
       "translationConsensusSafety": "allow-large-difference-from-mixed-layout-only-when-a-normalized-translation-candidate-is-supported-by-at-least-two-image-families",
       "lineVariantReview": "mark-source-or-translation-draft-for-review-when-corresponding-image-family-candidates-disagree",
       "lineRefinementFallback": "retain-complete-mixed-language-pairs-when-layout-or-single-language-refinement-is-unreliable",
-      "currentWordContextAnchor": "correct-one-unique-one-character-ocr-near-match-using-current-word-or-korean-stem-without-hardcoded-replacements",
+      "currentWordContextAnchor": "correct-one-unique-best-single-edit-substitution-insertion-or-deletion-ocr-near-match-ranked-by-safe-start-and-shared-edges-using-current-word-or-korean-stem-without-hardcoded-replacements",
       "draftFillPolicy": "fill-completely-empty-pairs-first-then-append-without-overwriting-non-empty-inputs",
       "incompletePairPolicy": "reject-incomplete-recognition-without-mutating-that-pair",
       "storagePolicy": "transient-draft-only-no-word-storage-resource-library-or-cloud-write-before-save",

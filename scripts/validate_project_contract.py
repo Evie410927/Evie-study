@@ -322,6 +322,8 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         fail(errors, "例句 OCR 只有至少两个图像家族支持且通过当前语言文字质量的外文句才允许大幅覆盖首轮结果")
     if ocr_contract.get("translationConsensusSafety") != "allow-large-difference-from-mixed-layout-only-when-a-normalized-translation-candidate-is-supported-by-at-least-two-image-families":
         fail(errors, "例句 OCR 只有至少两个图像家族支持相同规范化中文句时才允许大幅覆盖首轮结果")
+    if ocr_contract.get("currentWordContextAnchor") != "correct-one-unique-best-single-edit-substitution-insertion-or-deletion-ocr-near-match-ranked-by-safe-start-and-shared-edges-using-current-word-or-korean-stem-without-hardcoded-replacements":
+        fail(errors, "例句 OCR 当前词条锚点必须只校正词首安全且首尾一致度唯一最高的一次替换、漏字或多字候选")
     if ocr_contract.get("lineVariantReview") != "mark-source-or-translation-draft-for-review-when-corresponding-image-family-candidates-disagree":
         fail(errors, "例句 OCR 图像家族候选分歧时必须只标记对应原句或译文草稿")
     ocr_button = parser.elements_by_id.get(ocr_contract["buttonId"])
@@ -405,6 +407,10 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "请重点核对黄色输入框",
         "worker.reinitialize(this.EXAMPLE_OCR_LANGUAGES[0], 1)",
         "anchorExampleOcrSourceToCurrentWord(sourceValue)",
+        "getExampleOcrEditDistance(leftValue, rightValue)",
+        "getExampleOcrSharedEdgeCount(leftValue, rightValue)",
+        "[anchorCharacters.length - 1, anchorCharacters.length, anchorCharacters.length + 1]",
+        "rankedCandidates[1]?.score === rankedCandidates[0].score",
         "this.anchorExampleOcrSourceToCurrentWord(pair?.example)",
     )
     for token in required_ocr_tokens:

@@ -25526,25 +25526,72 @@ class KrVocabApp {
     return left.reduce((count, character, index) => count + (character === right[index] ? 0 : 1), 0);
   }
 
+  getExampleOcrEditDistance(leftValue, rightValue) {
+    const left = Array.from(String(leftValue || ''));
+    const right = Array.from(String(rightValue || ''));
+    if (Math.abs(left.length - right.length) > 1) return Number.POSITIVE_INFINITY;
+    let previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+    for (let leftIndex = 1; leftIndex <= left.length; leftIndex += 1) {
+      const current = [leftIndex];
+      for (let rightIndex = 1; rightIndex <= right.length; rightIndex += 1) {
+        const substitution = previous[rightIndex - 1] + (left[leftIndex - 1] === right[rightIndex - 1] ? 0 : 1);
+        current[rightIndex] = Math.min(previous[rightIndex] + 1, current[rightIndex - 1] + 1, substitution);
+      }
+      previous = current;
+    }
+    return previous[right.length];
+  }
+
+  getExampleOcrSharedEdgeCount(leftValue, rightValue) {
+    const left = Array.from(String(leftValue || ''));
+    const right = Array.from(String(rightValue || ''));
+    const limit = Math.min(left.length, right.length);
+    let prefix = 0;
+    while (prefix < limit && left[prefix] === right[prefix]) prefix += 1;
+    let suffix = 0;
+    while (suffix < limit - prefix && left[left.length - 1 - suffix] === right[right.length - 1 - suffix]) suffix += 1;
+    return prefix + suffix;
+  }
+
   anchorExampleOcrSourceToCurrentWord(sourceValue) {
     const source = this.normalizeExampleOcrSourceText(sourceValue);
     const anchors = this.getExampleOcrCurrentWordAnchors();
-    if (!source || !anchors.length || anchors.some(anchor => source.includes(anchor))) return source;
+    if (!source || !anchors.length) return source;
     const sourceCharacters = Array.from(source);
     const hangulPattern = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/;
-    const candidates = [];
-    anchors.forEach(anchor => {
+    const latinPattern = /[A-Za-z]/;
+    const hasSafeExactAnchor = anchors.some(anchor => {
       const anchorCharacters = Array.from(anchor);
       for (let start = 0; start + anchorCharacters.length <= sourceCharacters.length; start += 1) {
+        if (sourceCharacters.slice(start, start + anchorCharacters.length).join('') !== anchor) continue;
         if (this.RESOURCE_LANGUAGE === 'kr' && start > 0 && hangulPattern.test(sourceCharacters[start - 1])) continue;
-        const candidate = sourceCharacters.slice(start, start + anchorCharacters.length).join('');
-        if (this.getExampleOcrSameLengthDifferenceCount(candidate, anchor) === 1) {
-          candidates.push({ start, length: anchorCharacters.length, anchor });
-        }
+        if (this.RESOURCE_LANGUAGE === 'en' && start > 0 && latinPattern.test(sourceCharacters[start - 1])) continue;
+        return true;
       }
+      return false;
     });
-    if (candidates.length !== 1) return source;
-    const match = candidates[0];
+    if (hasSafeExactAnchor) return source;
+    const candidates = new Map();
+    anchors.forEach(anchor => {
+      const anchorCharacters = Array.from(anchor);
+      const candidateLengths = [...new Set([anchorCharacters.length - 1, anchorCharacters.length, anchorCharacters.length + 1])]
+        .filter(length => length >= 2);
+      candidateLengths.forEach(candidateLength => {
+        for (let start = 0; start + candidateLength <= sourceCharacters.length; start += 1) {
+          if (this.RESOURCE_LANGUAGE === 'kr' && start > 0 && hangulPattern.test(sourceCharacters[start - 1])) continue;
+          const candidate = sourceCharacters.slice(start, start + candidateLength).join('');
+          if (this.getExampleOcrEditDistance(candidate, anchor) === 1) {
+            const key = `${start}:${candidateLength}:${anchor}`;
+            const edgeScore = this.getExampleOcrSharedEdgeCount(candidate, anchor);
+            const sameLengthBonus = candidateLength === anchorCharacters.length ? 1 : 0;
+            candidates.set(key, { start, length: candidateLength, anchor, score: edgeScore * 2 + sameLengthBonus });
+          }
+        }
+      });
+    });
+    const rankedCandidates = Array.from(candidates.values()).sort((left, right) => right.score - left.score);
+    if (!rankedCandidates.length || rankedCandidates[1]?.score === rankedCandidates[0].score) return source;
+    const match = rankedCandidates[0];
     sourceCharacters.splice(match.start, match.length, ...Array.from(match.anchor));
     return sourceCharacters.join('');
   }

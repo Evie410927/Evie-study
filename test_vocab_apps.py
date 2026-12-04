@@ -1017,6 +1017,10 @@ class VocabAppTester:
             '请重点核对黄色输入框',
             'worker.reinitialize(this.EXAMPLE_OCR_LANGUAGES[0], 1);',
             'anchorExampleOcrSourceToCurrentWord(sourceValue) {',
+            'getExampleOcrEditDistance(leftValue, rightValue) {',
+            'getExampleOcrSharedEdgeCount(leftValue, rightValue) {',
+            '[anchorCharacters.length - 1, anchorCharacters.length, anchorCharacters.length + 1]',
+            'rankedCandidates[1]?.score === rankedCandidates[0].score',
             'this.anchorExampleOcrSourceToCurrentWord(pair?.example)',
             'for (let index = 0; index < validation.files.length; index += 1) {',
             'const row = emptyRows.shift() || this.addExamplePairRow(null, false);',
@@ -7921,6 +7925,23 @@ class VocabAppTester:
                     const currentWordUniqueNearMatchCorrected = app.anchorExampleOcrSourceToCurrentWord(wrongAnchorSource) === expectedAnchorSource;
                     const ambiguousCurrentWordMatchPreserved = app.anchorExampleOcrSourceToCurrentWord(ambiguousAnchorSource) === ambiguousAnchorSource;
                     const twoCharacterDifferencePreserved = app.anchorExampleOcrSourceToCurrentWord(twoCharacterDifferenceSource) === twoCharacterDifferenceSource;
+                    const indelAnchorWord = isKr ? '썰렁하다' : (isEn ? 'support' : '支える');
+                    const missingCharacterSource = isKr
+                      ? '요즘 아침저녁으로 날씨가 렁하니까 겉옷 하나 챙겨 다녀.'
+                      : (isEn ? 'I cannot suport this plan.' : '友達を支ることはできない。');
+                    const extraCharacterSource = isKr
+                      ? '요즘 아침저녁으로 날씨가 썰썰렁하니까 겉옷 하나 챙겨 다녀.'
+                      : (isEn ? 'I cannot suppport this plan.' : '友達を支ええることはできない。');
+                    const expectedIndelSource = isKr
+                      ? '요즘 아침저녁으로 날씨가 썰렁하니까 겉옷 하나 챙겨 다녀.'
+                      : (isEn ? 'I cannot support this plan.' : '友達を支えることはできない。');
+                    const ambiguousMissingCharacterSource = isKr
+                      ? '날씨가 렁하니까 방도 렁하게 느껴져.'
+                      : (isEn ? 'We may suport this and suport that.' : '支る時も支る必要がある。');
+                    if (wordInput) wordInput.value = indelAnchorWord;
+                    const currentWordUniqueMissingCharacterCorrected = app.anchorExampleOcrSourceToCurrentWord(missingCharacterSource) === expectedIndelSource;
+                    const currentWordUniqueExtraCharacterCorrected = app.anchorExampleOcrSourceToCurrentWord(extraCharacterSource) === expectedIndelSource;
+                    const ambiguousMissingCharacterPreserved = app.anchorExampleOcrSourceToCurrentWord(ambiguousMissingCharacterSource) === ambiguousMissingCharacterSource;
                     if (wordInput) wordInput.value = '';
                     const emptyCurrentWordPreserved = app.anchorExampleOcrSourceToCurrentWord(wrongAnchorSource) === wrongAnchorSource;
                     if (wordInput) wordInput.value = previousWordValue;
@@ -8084,7 +8105,10 @@ class VocabAppTester:
                       ambiguousLayoutSafelySkipped: Array.isArray(ambiguous) && ambiguous.length === 0
                         && languageChanges.length === 3,
                       currentWordUniqueNearMatchCorrected,
+                      currentWordUniqueMissingCharacterCorrected,
+                      currentWordUniqueExtraCharacterCorrected,
                       ambiguousCurrentWordMatchPreserved,
+                      ambiguousMissingCharacterPreserved,
                       twoCharacterDifferencePreserved,
                       emptyCurrentWordPreserved
                     });
