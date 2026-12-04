@@ -980,6 +980,11 @@ class VocabAppTester:
             "const contrastImage = await this.createExampleOcrImageVariant(image, 'contrast');",
             "const binaryImage = await this.createExampleOcrImageVariant(image, 'binary');",
             'getExampleOcrLayoutLines(result) {',
+            'selectExampleOcrAlternatingLayoutLines(lines, expectedPairCount) {',
+            'async detectExampleOcrPixelTextLines(imageFile, expectedLineCount) {',
+            'async getExampleOcrRefinementLayout(image, result, pairs) {',
+            'const refinementLayout = await this.getExampleOcrRefinementLayout(image, result, pairs);',
+            'width: refinementLayout.width,',
             'async refineExampleOcrPairsByLanguage(worker, tesseract, image, result, mixedPairs) {',
             'parseExampleOcrText(rawText) {',
             'fillExampleOcrPairs(pairs) {',
@@ -7767,6 +7772,50 @@ class VocabAppTester:
                     binaryBitmap.close();
                     enlargedBitmap.close();
 
+                    const lineCanvas = document.createElement('canvas');
+                    lineCanvas.width = 600;
+                    lineCanvas.height = 240;
+                    const lineContext = lineCanvas.getContext('2d');
+                    lineContext.fillStyle = '#fff';
+                    lineContext.fillRect(0, 0, lineCanvas.width, lineCanvas.height);
+                    lineContext.fillStyle = '#111';
+                    [12, 42, 82, 112, 162, 192].forEach((top, index) => {
+                      lineContext.fillRect(10, top, 280 + index * 20, 12);
+                    });
+                    const sixLineBlob = await new Promise(resolve => lineCanvas.toBlob(resolve, 'image/png'));
+                    const pixelLines = await app.detectExampleOcrPixelTextLines(sixLineBlob, 6);
+                    const pixelProjectionFindsSixFullWidthLines = pixelLines.width === 600
+                      && pixelLines.height === 240
+                      && pixelLines.lines.length === 6
+                      && pixelLines.lines.every((line, index) => line.bbox.x0 === 0
+                        && line.bbox.x1 === 600
+                        && (index === 0 || line.bbox.y0 >= pixelLines.lines[index - 1].bbox.y1));
+
+                    const blankCanvas = document.createElement('canvas');
+                    blankCanvas.width = 640;
+                    blankCanvas.height = 100;
+                    const blankContext = blankCanvas.getContext('2d');
+                    blankContext.fillStyle = '#fff';
+                    blankContext.fillRect(0, 0, blankCanvas.width, blankCanvas.height);
+                    const blankBlob = await new Promise(resolve => blankCanvas.toBlob(resolve, 'image/png'));
+                    const fallbackSource = app.RESOURCE_LANGUAGE === 'kr'
+                      ? '날씨가 썰렁해.'
+                      : (app.RESOURCE_LANGUAGE === 'en' ? 'The room feels chilly.' : '部屋が寒々しい。');
+                    const fallbackTranslation = '房间里冷冷清清的。';
+                    const fallbackLayout = await app.getExampleOcrRefinementLayout(
+                      blankBlob,
+                      {data:{blocks:[{paragraphs:[{lines:[
+                        {text:fallbackTranslation, bbox:{x0:30,y0:50,x1:260,y1:72}},
+                        {text:fallbackSource, bbox:{x0:40,y0:10,x1:220,y1:32}}
+                      ]}]}]}},
+                      [{example:fallbackSource, trans:fallbackTranslation}]
+                    );
+                    const missingResultWidthUsesDecodedFullImage = fallbackLayout.width === 640
+                      && fallbackLayout.height === 100
+                      && fallbackLayout.lines.length === 2
+                      && fallbackLayout.lines[0].text === fallbackSource
+                      && fallbackLayout.lines[1].text === fallbackTranslation;
+
                     inputFile = new File(['original'], 'reported-small.png', {type:'image/png'});
                     preparedSource = new Blob(['prepared'], {type:'image/png'});
                     app.prepareExampleOcrImage = async file => file === inputFile ? preparedSource : file;
@@ -7797,6 +7846,8 @@ class VocabAppTester:
                     done({
                       lowResolutionUpscaled,
                       imageVariantsKeepDimensions,
+                      pixelProjectionFindsSixFullWidthLines,
+                      missingResultWidthUsesDecodedFullImage,
                       recognitionParametersApplied: capturedParameters?.tessedit_pageseg_mode === '6'
                         && capturedParameters?.user_defined_dpi === '300'
                         && capturedParameters?.preserve_interword_spaces === '1',

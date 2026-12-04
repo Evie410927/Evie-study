@@ -314,8 +314,10 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
     ocr_contract = contract["uiContracts"]["wordEditorExampleImageOcr"]
     if ocr_contract.get("lineImageVariants") != ["original", "grayscale-high-contrast", "otsu-binary"]:
         fail(errors, "例句 OCR 必须声明原图、高对比和 Otsu 黑白三个外文/中文图像家族")
-    if ocr_contract.get("lineCropPolicy") != "use-full-image-width-and-neighbor-bounded-vertical-padding-for-each-reliable-layout-line":
-        fail(errors, "例句 OCR 单语言逐行复核必须使用全图宽度并只按相邻行限制垂直边界")
+    if ocr_contract.get("lineCropPolicy") != "prefer-pixel-projection-detected-full-width-text-lines-and-never-derive-horizontal-crop-from-incomplete-ocr-bounds":
+        fail(errors, "例句 OCR 单语言逐行复核必须优先使用像素文字行和实际图片全宽")
+    if ocr_contract.get("lineGeometryFallback") != "decode-actual-image-dimensions-sort-layout-lines-by-visual-position-and-select-a-valid-alternating-sequence-when-pixel-line-count-is-not-exact":
+        fail(errors, "例句 OCR 像素行不精确时必须按视觉位置排序并验证外文/中文交替布局")
     if ocr_contract.get("lineVariantVoting") != "source-and-translation-near-equivalent-sentence-consensus-across-independent-image-families-without-defaulting-to-the-mixed-layout-result":
         fail(errors, "例句 OCR 外文与中文都必须跨独立图像家族做扁平候选共识，不能默认退回首轮混合识别")
     if ocr_contract.get("lineConsensusClustering") != "group-script-valid-candidates-with-edit-distance-ratio-at-most-0.18-and-rank-within-cluster-by-exact-family-support-then-completeness":
@@ -389,6 +391,11 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "preparedImage !== originalImage",
         "result = await worker.recognize(recognizedImage, {}, { text: true, blocks: true })",
         "getExampleOcrLayoutLines(result)",
+        "selectExampleOcrAlternatingLayoutLines(lines, expectedPairCount)",
+        "async detectExampleOcrPixelTextLines(imageFile, expectedLineCount)",
+        "async getExampleOcrRefinementLayout(image, result, pairs)",
+        "const refinementLayout = await this.getExampleOcrRefinementLayout(image, result, pairs)",
+        "width: refinementLayout.width",
         "refineExampleOcrPairsByLanguage(worker, tesseract, image, result, mixedPairs)",
         "worker.reinitialize('chi_sim', 1)",
         "{ text: true, blocks: true }",

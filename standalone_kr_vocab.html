@@ -25277,7 +25277,143 @@ class KrVocabApp {
         });
       });
     });
-    return lines;
+    return lines.sort((left, right) =>
+      left.bbox.y0 - right.bbox.y0
+      || left.bbox.x0 - right.bbox.x0
+    );
+  }
+
+  selectExampleOcrAlternatingLayoutLines(lines, expectedPairCount) {
+    const ordered = Array.isArray(lines) ? lines : [];
+    if (this.isReliableExampleOcrAlternatingLayout(ordered, expectedPairCount)) return ordered;
+    const selected = [];
+    for (const line of ordered) {
+      const expectsSource = selected.length % 2 === 0;
+      const matches = expectsSource
+        ? this.isExampleOcrSourceLine(line?.text, true)
+        : this.isExampleOcrTranslationLine(line?.text) && !this.isExampleOcrSourceLine(line?.text, true);
+      if (matches) selected.push(line);
+      if (selected.length === expectedPairCount * 2) break;
+    }
+    return selected.length === expectedPairCount * 2 ? selected : [];
+  }
+
+  async detectExampleOcrPixelTextLines(imageFile, expectedLineCount) {
+    let image = null;
+    let objectUrl = '';
+    try {
+      if (imageFile && Number(imageFile.width) > 0 && Number(imageFile.height) > 0) {
+        image = imageFile;
+      } else if (imageFile instanceof Blob && typeof createImageBitmap === 'function') {
+        image = await createImageBitmap(imageFile);
+      } else if (imageFile instanceof Blob && typeof Image === 'function' && window.URL?.createObjectURL) {
+        objectUrl = window.URL.createObjectURL(imageFile);
+        image = await new Promise((resolve, reject) => {
+          const element = new Image();
+          element.onload = () => resolve(element);
+          element.onerror = () => reject(new Error('OCR 行定位图片解码失败'));
+          element.src = objectUrl;
+        });
+      }
+      const width = Number(image?.width || image?.naturalWidth || 0);
+      const height = Number(image?.height || image?.naturalHeight || 0);
+      if (!width || !height) return { width: 0, height: 0, lines: [] };
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      if (!context) return { width, height, lines: [] };
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, width, height);
+      context.drawImage(image, 0, 0, width, height);
+      const pixels = context.getImageData(0, 0, width, height).data;
+      const histogram = new Uint32Array(256);
+      const grayscale = new Uint8Array(width * height);
+      for (let pixelIndex = 0, dataIndex = 0; dataIndex < pixels.length; pixelIndex += 1, dataIndex += 4) {
+        const gray = Math.round(0.2126 * pixels[dataIndex] + 0.7152 * pixels[dataIndex + 1] + 0.0722 * pixels[dataIndex + 2]);
+        grayscale[pixelIndex] = gray;
+        histogram[gray] += 1;
+      }
+      let background = 255;
+      for (let value = 0; value < histogram.length; value += 1) {
+        if (histogram[value] > histogram[background]) background = value;
+      }
+      const minimumRowInk = Math.max(2, Math.round(width * 0.0015));
+      const activeRows = new Uint8Array(height);
+      for (let y = 0; y < height; y += 1) {
+        let ink = 0;
+        const offset = y * width;
+        for (let x = 0; x < width; x += 1) {
+          if (Math.abs(grayscale[offset + x] - background) >= 42) ink += 1;
+        }
+        if (ink >= minimumRowInk) activeRows[y] = 1;
+      }
+      const segments = [];
+      let start = -1;
+      for (let y = 0; y <= height; y += 1) {
+        if (y < height && activeRows[y]) {
+          if (start < 0) start = y;
+        } else if (start >= 0) {
+          segments.push({ start, end: y - 1 });
+          start = -1;
+        }
+      }
+      const targetCount = Math.max(0, Number(expectedLineCount) || 0);
+      while (targetCount > 0 && segments.length > targetCount) {
+        let mergeIndex = 0;
+        let smallestGap = Number.POSITIVE_INFINITY;
+        for (let index = 0; index + 1 < segments.length; index += 1) {
+          const gap = segments[index + 1].start - segments[index].end - 1;
+          if (gap < smallestGap) {
+            smallestGap = gap;
+            mergeIndex = index;
+          }
+        }
+        segments.splice(mergeIndex, 2, { start: segments[mergeIndex].start, end: segments[mergeIndex + 1].end });
+      }
+      if (!targetCount || segments.length !== targetCount) return { width, height, lines: [] };
+      const maximumBandHeight = Math.max(8, height / targetCount * 0.82);
+      if (segments.some(segment => segment.end - segment.start + 1 > maximumBandHeight)) return { width, height, lines: [] };
+      const lines = segments.map((segment, index) => {
+        const previousEnd = index > 0 ? segments[index - 1].end : -1;
+        const nextStart = index + 1 < segments.length ? segments[index + 1].start : height;
+        const y0 = index > 0 ? Math.max(0, Math.floor((previousEnd + segment.start + 1) / 2)) : Math.max(0, segment.start - 4);
+        const y1 = index + 1 < segments.length ? Math.min(height, Math.ceil((segment.end + nextStart + 1) / 2)) : Math.min(height, segment.end + 5);
+        return { text: '', confidence: null, bbox: { x0: 0, y0, x1: width, y1: Math.max(y0 + 1, y1) } };
+      });
+      return { width, height, lines };
+    } catch (error) {
+      console.warn('OCR 像素文字行定位失败，改用排序后的布局行:', error);
+      return { width: 0, height: 0, lines: [] };
+    } finally {
+      if (image && image !== imageFile && typeof image.close === 'function') image.close();
+      if (objectUrl) window.URL?.revokeObjectURL?.(objectUrl);
+    }
+  }
+
+  async getExampleOcrRefinementLayout(image, result, pairs) {
+    const pairList = Array.isArray(pairs) ? pairs : [];
+    const expectedLineCount = pairList.length * 2;
+    const pixelLayout = await this.detectExampleOcrPixelTextLines(image, expectedLineCount);
+    if (pixelLayout.lines.length === expectedLineCount) {
+      const texts = pairList.flatMap(pair => [
+        this.normalizeExampleOcrSourceText(pair?.example),
+        this.normalizeExampleOcrTranslationText(pair?.trans)
+      ]);
+      return {
+        lines: pixelLayout.lines.map((line, index) => ({ ...line, text: texts[index] || '' })),
+        width: pixelLayout.width,
+        height: pixelLayout.height
+      };
+    }
+    const layoutLines = this.selectExampleOcrAlternatingLayoutLines(this.getExampleOcrLayoutLines(result), pairList.length);
+    const layoutWidth = Math.max(0, ...layoutLines.map(line => Number(line?.bbox?.x1) || 0));
+    const layoutHeight = Math.max(0, ...layoutLines.map(line => Number(line?.bbox?.y1) || 0));
+    return {
+      lines: layoutLines,
+      width: pixelLayout.width || Number(result?.data?.width) || layoutWidth,
+      height: pixelLayout.height || Number(result?.data?.height) || layoutHeight
+    };
   }
 
   isReliableExampleOcrAlternatingLayout(lines, expectedPairCount) {
@@ -25740,12 +25876,22 @@ class KrVocabApp {
 
   async refineExampleOcrPairsByLanguage(worker, tesseract, image, result, mixedPairs) {
     const pairs = Array.isArray(mixedPairs) ? mixedPairs : [];
-    const lines = this.getExampleOcrLayoutLines(result);
-    if (!pairs.length || typeof worker?.reinitialize !== 'function' || !this.isReliableExampleOcrAlternatingLayout(lines, pairs.length)) {
+    if (!pairs.length || typeof worker?.reinitialize !== 'function') {
       return [];
     }
     let workerLanguageChanged = false;
     try {
+      const refinementLayout = await this.getExampleOcrRefinementLayout(image, result, pairs);
+      const lines = refinementLayout.lines;
+      if (lines.length !== pairs.length * 2) return [];
+      const rectangleResult = {
+        ...(result || {}),
+        data: {
+          ...(result?.data || {}),
+          width: refinementLayout.width,
+          height: refinementLayout.height
+        }
+      };
       const refined = pairs.map(pair => ({
         example: this.normalizeExampleOcrSourceText(pair?.example),
         trans: this.normalizeExampleOcrTranslationText(pair?.trans),
@@ -25761,7 +25907,7 @@ class KrVocabApp {
         const recognized = [];
         for (let index = 0; index < pairs.length; index += 1) {
           const layoutIndex = index * 2;
-          const sourceResult = await worker.recognize(targetImage, { rectangle: this.getExampleOcrLineRectangle(lines, layoutIndex, result) });
+          const sourceResult = await worker.recognize(targetImage, { rectangle: this.getExampleOcrLineRectangle(lines, layoutIndex, rectangleResult) });
           recognized.push(sourceResult?.data || {});
         }
         return recognized;
@@ -25797,7 +25943,7 @@ class KrVocabApp {
         const recognized = [];
         for (let index = 0; index < pairs.length; index += 1) {
           const layoutIndex = index * 2 + 1;
-          const translationResult = await worker.recognize(targetImage, { rectangle: this.getExampleOcrLineRectangle(lines, layoutIndex, result) });
+          const translationResult = await worker.recognize(targetImage, { rectangle: this.getExampleOcrLineRectangle(lines, layoutIndex, rectangleResult) });
           recognized.push(translationResult?.data || {});
         }
         return recognized;
