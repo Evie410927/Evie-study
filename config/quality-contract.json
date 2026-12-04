@@ -303,6 +303,7 @@
       "clipboardEntrances": ["direct-button-read", "word-modal-paste-event", "focused-paste-zone"],
       "clipboardApi": "navigator.clipboard.read-on-user-gesture",
       "clipboardFallback": "focus-contenteditable-paste-zone-for-ctrl-v-or-mobile-long-press",
+      "clipboardButtonPresentation": "icon-only-30px-square-matching-file-button-footprint",
       "textClipboardApi": "navigator.clipboard.readText-on-user-gesture",
       "textClipboardFallback": "focus-page-textarea-for-ctrl-v-or-mobile-long-press",
       "textPairFormat": "strict-alternating-non-empty-source-line-then-chinese-translation-line-with-blank-lines-ignored",

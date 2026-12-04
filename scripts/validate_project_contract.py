@@ -347,6 +347,12 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
     text_paste_input = parser.elements_by_id.get(ocr_contract["textPasteInputId"])
     if ocr_button is None or ocr_button["tag"] != "button":
         fail(errors, f"{relative_path}: 缺少例句截图 OCR 按钮 #{ocr_contract['buttonId']}")
+    if ocr_contract.get("clipboardButtonPresentation") != "icon-only-30px-square-matching-file-button-footprint":
+        fail(errors, "例句截图剪贴板入口必须是与相邻选图入口同尺寸的 30px 纯图标方形按钮")
+    if not re.search(r'id="exampleImageOcrBtn"[^>]*>📋</button>', content):
+        fail(errors, f"{relative_path}: 例句截图剪贴板入口必须只显示 📋 图标")
+    if '.example-image-ocr-btn,\n.example-image-file-btn {' not in content:
+        fail(errors, f"{relative_path}: 例句截图剪贴板入口与选图入口必须共用方形尺寸样式")
     if ocr_input is None or ocr_input["tag"] != "input":
         fail(errors, f"{relative_path}: 缺少例句截图文件输入 #{ocr_contract['fileInputId']}")
     else:
@@ -364,6 +370,8 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         fail(errors, f"{relative_path}: 缺少可聚焦的例句图片页内粘贴区 #{ocr_contract['pasteZoneId']}")
     if text_paste_button is None or text_paste_button["tag"] != "button":
         fail(errors, f"{relative_path}: 缺少例句纯文本粘贴按钮 #{ocr_contract['textPasteButtonId']}")
+    if not re.search(r'id="exampleTextPasteBtn"[^>]*>📝 <span>粘贴文本</span></button>', content):
+        fail(errors, f"{relative_path}: 例句纯文本入口必须继续保留图标和可见文字")
     if text_paste_input is None or text_paste_input["tag"] != "textarea":
         fail(errors, f"{relative_path}: 缺少例句纯文本后备输入区 #{ocr_contract['textPasteInputId']}")
     if ocr_contract.get("textClipboardApi") != "navigator.clipboard.readText-on-user-gesture":

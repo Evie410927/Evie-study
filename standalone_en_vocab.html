@@ -3249,7 +3249,6 @@ body::-webkit-scrollbar,
   align-items: center;
   gap: 5px;
 }
-.example-image-ocr-btn,
 .example-text-paste-btn {
   display: inline-flex;
   align-items: center;
@@ -3277,6 +3276,7 @@ body::-webkit-scrollbar,
 }
 .example-image-ocr-btn:disabled,
 .example-text-paste-btn:disabled { cursor: wait; opacity: 0.62; }
+.example-image-ocr-btn,
 .example-image-file-btn {
   display: inline-flex;
   align-items: center;
@@ -3901,7 +3901,7 @@ body::-webkit-scrollbar,
               <label class="form-label">例句</label>
               <div class="example-image-actions">
                 <button id="exampleTextPasteBtn" type="button" class="example-text-paste-btn" aria-label="粘贴英中例句文本" title="按外文原句、中文翻译两行一组直接填入" onclick="(window.app||window.vocabApp).pasteExampleTextPairs()">📝 <span>粘贴文本</span></button>
-                <button id="exampleImageOcrBtn" type="button" class="example-image-ocr-btn" aria-label="粘贴并识别英中例句截图" title="读取剪贴板图片；也可在弹窗内直接按 Ctrl+V" onclick="(window.app||window.vocabApp).pasteExampleOcrImages()">📋 <span>粘贴识别</span></button>
+                <button id="exampleImageOcrBtn" type="button" class="example-image-ocr-btn" aria-label="粘贴并识别英中例句截图" title="粘贴识别：读取剪贴板图片；也可在弹窗内直接按 Ctrl+V" onclick="(window.app||window.vocabApp).pasteExampleOcrImages()">📋</button>
                 <button id="exampleImageFileBtn" type="button" class="example-image-file-btn" aria-label="从文件选择英中例句截图" title="从文件选择一张或多张截图" onclick="(window.app||window.vocabApp).selectExampleOcrImages()">🖼️</button>
                 <input id="exampleImageOcrInput" class="example-image-ocr-input" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" multiple onchange="(window.app||window.vocabApp).handleExampleOcrFiles(this)">
               </div>

@@ -970,6 +970,9 @@ class VocabAppTester:
             'contenteditable="true"',
             'accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" multiple',
             'class="example-image-ocr-btn"',
+            '>📋</button>',
+            '>📝 <span>粘贴文本</span></button>',
+            '.example-image-ocr-btn,\n.example-image-file-btn {',
             'selectExampleOcrImages() {',
             'async pasteExampleOcrImages() {',
             'async pasteExampleTextPairs() {',
@@ -8319,6 +8322,9 @@ class VocabAppTester:
                   app.openWordModal();
                   const modal = document.getElementById('wordModal');
                   const zone = document.getElementById('exampleImagePasteZone');
+                  const ocrButton = document.getElementById('exampleImageOcrBtn');
+                  const fileButton = document.getElementById('exampleImageFileBtn');
+                  const textButton = document.getElementById('exampleTextPasteBtn');
                   const originalHandler = app.handleExampleOcrFiles;
                   const originalClipboard = navigator.clipboard;
                   const capturedBatches = [];
@@ -8328,6 +8334,17 @@ class VocabAppTester:
                     return files.length > 0;
                   };
                   try {
+                    const ocrRect = ocrButton?.getBoundingClientRect();
+                    const fileRect = fileButton?.getBoundingClientRect();
+                    const textRect = textButton?.getBoundingClientRect();
+                    const compactButtonPresentation = !!ocrRect && !!fileRect && !!textRect
+                      && Math.abs(ocrRect.width - fileRect.width) < 1
+                      && Math.abs(ocrRect.height - fileRect.height) < 1
+                      && Math.abs(ocrRect.width - 30) < 1
+                      && Math.abs(ocrRect.height - 30) < 1
+                      && ocrButton.children.length === 0
+                      && !!textButton.querySelector('span')
+                      && textRect.width > ocrRect.width;
                     const clipboardBlob = new Blob(['clipboard-image'], {type:'image/png'});
                     Object.defineProperty(navigator, 'clipboard', {
                       configurable: true,
@@ -8380,7 +8397,7 @@ class VocabAppTester:
                       && capturedBatches[capturedBatches.length - 1]?.[0]?.name.startsWith('pasted_')
                       && capturedBatches[capturedBatches.length - 1]?.[0]?.name.endsWith('.png');
 
-                    done({directReadConverted, permissionFallbackVisible, pasteEventConverted, textPasteIgnored, modalDirectPasteBound});
+                    done({compactButtonPresentation, directReadConverted, permissionFallbackVisible, pasteEventConverted, textPasteIgnored, modalDirectPasteBound});
                   } catch (error) {
                     done({error:String(error?.message || error)});
                   } finally {
@@ -8400,6 +8417,7 @@ class VocabAppTester:
                     and all(
                         example_ocr_clipboard.get(key) is True
                         for key in (
+                            "compactButtonPresentation",
                             "directReadConverted",
                             "permissionFallbackVisible",
                             "pasteEventConverted",
