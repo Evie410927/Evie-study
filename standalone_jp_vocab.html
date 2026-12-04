@@ -12814,14 +12814,18 @@ class JpVocabApp {
     return this.normalizeExampleOcrLine(String(value || '').replace(/\r?\n/g, ' ')).replace(/\s+([。！？!?.,])/g, '$1');
   }
 
-  isSafeExampleOcrSourceRefinement(layoutLine, refinedText, refinedConfidence) {
+  isSafeExampleOcrSourceRefinement(layoutLine, refinedText, refinedConfidence, consensus = null) {
     const original = this.normalizeExampleOcrSourceText(layoutLine?.text);
     const refined = this.normalizeExampleOcrSourceText(refinedText);
     if (!this.isExampleOcrSourceLine(refined, true)) return false;
     const lengthRatio = refined.length / Math.max(1, original.length);
-    if (lengthRatio < 0.8 || lengthRatio > 1.2 || this.getExampleOcrTextDifferenceRatio(original, refined) > 0.18) return false;
     const originalConfidence = typeof layoutLine?.confidence === 'number' ? layoutLine.confidence : NaN;
     const candidateConfidence = typeof refinedConfidence === 'number' ? refinedConfidence : NaN;
+    if (consensus?.strongConsensus === true && Number(consensus?.consensusFamilySupport || 0) >= 2) {
+      if (lengthRatio < 0.55 || lengthRatio > 1.65 || this.getExampleOcrSourceQualityScore(refined) < 0.35) return false;
+      return !Number.isFinite(originalConfidence) || !Number.isFinite(candidateConfidence) || candidateConfidence >= originalConfidence - 18;
+    }
+    if (lengthRatio < 0.8 || lengthRatio > 1.2 || this.getExampleOcrTextDifferenceRatio(original, refined) > 0.18) return false;
     return !Number.isFinite(originalConfidence) || !Number.isFinite(candidateConfidence) || candidateConfidence >= originalConfidence - 8;
   }
 
@@ -12864,15 +12868,82 @@ class JpVocabApp {
     return this.voteExampleOcrCharacters(original, line, raw);
   }
 
+  getExampleOcrSourceQualityScore(value) {
+    const text = this.normalizeExampleOcrSourceText(value);
+    const characters = Array.from(text);
+    if (!characters.length) return Number.NEGATIVE_INFINITY;
+    let targetCount = 0;
+    let supportiveCount = 0;
+    let suspiciousCount = 0;
+    characters.forEach(character => {
+      const isHangul = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/.test(character);
+      const isKana = /[\u3040-\u30ff\u31f0-\u31ff]/.test(character);
+      const isHan = /[\u3400-\u4dbf\u4e00-\u9fff]/.test(character);
+      const isLatin = /[A-Za-z]/.test(character);
+      if (this.RESOURCE_LANGUAGE === 'kr') {
+        if (isHangul) targetCount += 1;
+        else if (isHan || isKana) suspiciousCount += 1;
+        else if (isLatin) suspiciousCount += 0.25;
+      } else if (this.RESOURCE_LANGUAGE === 'en') {
+        if (isLatin) targetCount += 1;
+        else if (isHan || isKana || isHangul) suspiciousCount += 1;
+      } else {
+        if (isKana) targetCount += 1;
+        else if (isHan) supportiveCount += 0.35;
+        else if (isHangul) suspiciousCount += 1;
+        else if (isLatin) supportiveCount += 0.1;
+      }
+      if (character === '\ufffd') suspiciousCount += 1;
+    });
+    return (targetCount + supportiveCount - suspiciousCount * 1.5) / characters.length;
+  }
+
+  selectExampleOcrSourceConsensus(families) {
+    const groups = new Map();
+    (Array.isArray(families) ? families : []).forEach((family, familyIndex) => {
+      [family?.line, family?.raw].forEach(candidateValue => {
+        const text = this.normalizeExampleOcrSourceText(candidateValue);
+        if (!text || !this.isExampleOcrSourceLine(text, true)) return;
+        const group = groups.get(text) || { text, count: 0, families: new Set(), quality: this.getExampleOcrSourceQualityScore(text) };
+        group.count += 1;
+        group.families.add(familyIndex);
+        groups.set(text, group);
+      });
+    });
+    const ranked = Array.from(groups.values()).sort((left, right) =>
+      right.families.size - left.families.size
+      || right.count - left.count
+      || right.quality - left.quality
+      || right.text.length - left.text.length
+    );
+    const best = ranked[0] || null;
+    const consensusFamilySupport = best?.families?.size || 0;
+    return {
+      text: best?.text || '',
+      strongConsensus: consensusFamilySupport >= 2,
+      consensusFamilySupport,
+      candidateCount: groups.size
+    };
+  }
+
   voteExampleOcrSourceImageFamilies(originalValue, originalLineValue, originalRawValue, contrastLineValue, contrastRawValue, binaryLineValue, binaryRawValue) {
     const original = this.normalizeExampleOcrSourceText(originalValue);
     const originalFamily = this.voteExampleOcrSourceImageFamily(original, originalLineValue, originalRawValue);
     const contrastFamily = this.voteExampleOcrSourceImageFamily(original, contrastLineValue, contrastRawValue);
     const binaryFamily = this.voteExampleOcrSourceImageFamily(original, binaryLineValue, binaryRawValue);
-    let text = this.voteExampleOcrCharacters(originalFamily, contrastFamily, binaryFamily);
-    if (originalFamily && originalFamily === contrastFamily) text = originalFamily;
-    else if (originalFamily && originalFamily === binaryFamily) text = originalFamily;
-    else if (contrastFamily && contrastFamily === binaryFamily) text = contrastFamily;
+    const consensus = this.selectExampleOcrSourceConsensus([
+      { line: originalLineValue, raw: originalRawValue },
+      { line: contrastLineValue, raw: contrastRawValue },
+      { line: binaryLineValue, raw: binaryRawValue }
+    ]);
+    let text = consensus.strongConsensus
+      ? consensus.text
+      : this.voteExampleOcrCharacters(originalFamily, contrastFamily, binaryFamily);
+    if (!consensus.strongConsensus) {
+      if (originalFamily && originalFamily === contrastFamily) text = originalFamily;
+      else if (originalFamily && originalFamily === binaryFamily) text = originalFamily;
+      else if (contrastFamily && contrastFamily === binaryFamily) text = contrastFamily;
+    }
     const observedCandidates = [
       originalFamily,
       contrastFamily,
@@ -12887,7 +12958,9 @@ class JpVocabApp {
     return {
       text,
       reviewRequired: new Set(observedCandidates).size > 1,
-      imageFamilyCandidates: [originalFamily, contrastFamily, binaryFamily]
+      imageFamilyCandidates: [originalFamily, contrastFamily, binaryFamily],
+      strongConsensus: consensus.strongConsensus,
+      consensusFamilySupport: consensus.consensusFamilySupport
     };
   }
 
@@ -13086,7 +13159,7 @@ class JpVocabApp {
           sourceLineResults[index], sourceRawResults[index], contrastLineResults[index],
           contrastRawResults[index], binaryLineResults[index], binaryRawResults[index]
         ].map(candidate => Number(candidate?.confidence) || 0));
-        if (!this.isSafeExampleOcrSourceRefinement(lines[layoutIndex], sourceVote.text, sourceConfidence)) return [];
+        if (!this.isSafeExampleOcrSourceRefinement(lines[layoutIndex], sourceVote.text, sourceConfidence, sourceVote)) return [];
         refined[index].example = sourceVote.text;
         refined[index].sourceReviewRequired = sourceVote.reviewRequired;
       }

@@ -1002,6 +1002,8 @@ class VocabAppTester:
             'voteExampleOcrSource(originalValue, lineValue, rawValue) {',
             'voteExampleOcrSourceImageFamily(originalValue, lineValue, rawValue) {',
             'voteExampleOcrSourceImageFamilies(originalValue, originalLineValue, originalRawValue, contrastLineValue, contrastRawValue, binaryLineValue, binaryRawValue) {',
+            'getExampleOcrSourceQualityScore(value) {',
+            'selectExampleOcrSourceConsensus(families) {',
             'voteExampleOcrTranslationImageFamily(originalValue, lineValue, rawValue) {',
             'voteExampleOcrTranslationImageFamilies(originalValue, originalLineValue, originalRawValue, contrastLineValue, contrastRawValue, binaryLineValue, binaryRawValue) {',
             'getExampleOcrTranslationQualityScore(value) {',
@@ -1009,6 +1011,7 @@ class VocabAppTester:
             'const left = hasPageWidth ? 0',
             'strongConsensus: consensus.strongConsensus',
             'consensusFamilySupport: consensus.consensusFamilySupport',
+            'this.isSafeExampleOcrSourceRefinement(lines[layoutIndex], sourceVote.text, sourceConfidence, sourceVote)',
             "source.classList.add('ocr-review-required');",
             "translation.classList.add('ocr-review-required');",
             '请重点核对黄色输入框',
@@ -7931,6 +7934,58 @@ class VocabAppTester:
                     const performanceVote = isKr
                       ? app.voteExampleOcrSourceImageFamilies(performanceWrong, performanceWrong, performanceWrong, performanceCorrect, performanceCorrect, performanceCorrect, performanceCorrect)
                       : null;
+                    const severeSourceWrong = isKr
+                      ? '요즘車對二皮害售.'
+                      : (isEn ? 'I keep 忘記 things lately.' : '最近、うっかり忘れて皮害。');
+                    const severeSourceCorrect = isKr
+                      ? '요즘 깜빡깜빡해서.'
+                      : (isEn ? 'I keep forgetting things lately.' : '最近、うっかり忘れてばかりだ。');
+                    const severeSourceVote = app.voteExampleOcrSourceImageFamilies(
+                      severeSourceWrong,
+                      isKr ? '요즘 깜빡車對해서.' : (isEn ? 'I keep forgett1ng things lately.' : '最近、うっかり忘れて皮害。'),
+                      isKr ? '요즘 깜二皮해서.' : (isEn ? 'I keep forgetting thing5 lately.' : '最近、うっかり忘れてばかりこ。'),
+                      severeSourceCorrect,
+                      isKr ? '요즘 깜빡깜빡해.' : (isEn ? 'I keep forgetting lately.' : '最近、うっかり忘れてばかり。'),
+                      severeSourceCorrect,
+                      severeSourceCorrect.replace(/[。.]+$/, '')
+                    );
+                    const severeSourceSafe = app.isSafeExampleOcrSourceRefinement(
+                      {text:severeSourceWrong, confidence:88},
+                      severeSourceVote.text,
+                      92,
+                      severeSourceVote
+                    );
+                    const corruptSourceCandidate = isKr
+                      ? '요즘車對二皮害售.'
+                      : (isEn ? 'A한국어오인식.' : 'あ한국어오인식문자열.');
+                    const corruptSourceVote = app.voteExampleOcrSourceImageFamilies(
+                      severeSourceWrong,
+                      severeSourceWrong,
+                      severeSourceWrong,
+                      corruptSourceCandidate,
+                      corruptSourceCandidate,
+                      corruptSourceCandidate,
+                      corruptSourceCandidate
+                    );
+                    const corruptSourceRejected = !app.isSafeExampleOcrSourceRefinement(
+                      {text:severeSourceWrong, confidence:88},
+                      corruptSourceVote.text,
+                      92,
+                      corruptSourceVote
+                    );
+                    const noSourceConsensus = app.selectExampleOcrSourceConsensus(isKr ? [
+                      {line:'요즘 자주 잊어버려.', raw:'최근 기억이 흐려.'},
+                      {line:'요새 자꾸 깜빡해.', raw:'요즘 정신이 없네.'},
+                      {line:'방금도 또 잊었어.', raw:'최근 들어 잘 잊어.'}
+                    ] : (isEn ? [
+                      {line:'I forget things lately.', raw:'My memory feels hazy.'},
+                      {line:'I keep missing details.', raw:'I have been absent-minded.'},
+                      {line:'I forgot it again.', raw:'I lose track these days.'}
+                    ] : [
+                      {line:'最近よく忘れる。', raw:'この頃ぼんやりする。'},
+                      {line:'最近うっかりしている。', raw:'よく物を忘れてしまう。'},
+                      {line:'また忘れてしまった。', raw:'近頃記憶が曖昧だ。'}
+                    ]));
                     const interestWrong = '借的钱放久了会直产生利息嘛。';
                     const interestCorrect = '借的钱放久了会一直产生利息嘛。';
                     const interestVote = app.voteExampleOcrTranslationImageFamilies(
@@ -8003,6 +8058,14 @@ class VocabAppTester:
                         && refined[0]?.example === sourceOne,
                       reportedKoreanFutureEndingRecovered: !isKr || (futureVote?.text === futureCorrect && futureVote?.reviewRequired === true),
                       reportedKoreanAdverbRecovered: !isKr || (performanceVote?.text === performanceCorrect && performanceVote?.reviewRequired === true),
+                      reportedSevereSourceCorruptionRecovered: severeSourceVote?.text === severeSourceCorrect
+                        && severeSourceVote?.strongConsensus === true
+                        && severeSourceVote?.consensusFamilySupport === 2
+                        && severeSourceSafe === true,
+                      sourceLanguageScriptQualityRejectsCorruption: corruptSourceVote?.strongConsensus === true
+                        && corruptSourceRejected === true,
+                      noSourceCrossFamilyConsensusStaysWeak: noSourceConsensus?.strongConsensus === false
+                        && noSourceConsensus?.consensusFamilySupport === 1,
                       reportedChineseMissingCharacterRecovered: interestVote?.text === interestCorrect && interestVote?.reviewRequired === true,
                       reportedChineseSevereCorruptionRecovered: severeChineseVote?.text === severeChineseCorrect
                         && severeChineseVote?.strongConsensus === true
@@ -8037,8 +8100,8 @@ class VocabAppTester:
                     and not example_ocr_single_language_refinement.get("error")
                     and all(value is True for value in example_ocr_single_language_refinement.values())
                 ),
-                f"[{lang_name}] 浏览器例句截图 OCR-全宽逐行复核、跨图像家族中文共识、真实错漏回归与安全回退",
-                f"全宽矩形、中文跨家族共识、用户反馈错漏回归或安全回退未正确工作: {example_ocr_single_language_refinement}",
+                f"[{lang_name}] 浏览器例句截图 OCR-全宽逐行复核、外文与中文跨图像家族共识、真实错漏回归与安全回退",
+                f"全宽矩形、外文/中文跨家族共识、用户反馈错漏回归或安全回退未正确工作: {example_ocr_single_language_refinement}",
             )
 
             example_ocr_clipboard = driver.execute_async_script("""

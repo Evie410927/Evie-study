@@ -316,8 +316,10 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         fail(errors, "例句 OCR 必须声明原图、高对比和 Otsu 黑白三个外文/中文图像家族")
     if ocr_contract.get("lineCropPolicy") != "use-full-image-width-and-neighbor-bounded-vertical-padding-for-each-reliable-layout-line":
         fail(errors, "例句 OCR 单语言逐行复核必须使用全图宽度并只按相邻行限制垂直边界")
-    if ocr_contract.get("lineVariantVoting") != "source-family-vote-and-translation-flat-consensus-across-independent-image-families-without-defaulting-to-the-mixed-layout-result":
-        fail(errors, "例句 OCR 中文翻译必须跨独立图像家族做扁平候选共识，不能默认退回首轮混合识别")
+    if ocr_contract.get("lineVariantVoting") != "source-and-translation-flat-consensus-across-independent-image-families-without-defaulting-to-the-mixed-layout-result":
+        fail(errors, "例句 OCR 外文与中文都必须跨独立图像家族做扁平候选共识，不能默认退回首轮混合识别")
+    if ocr_contract.get("sourceConsensusSafety") != "allow-large-difference-from-mixed-layout-only-when-a-normalized-source-candidate-is-supported-by-at-least-two-image-families-and-passes-language-script-quality":
+        fail(errors, "例句 OCR 只有至少两个图像家族支持且通过当前语言文字质量的外文句才允许大幅覆盖首轮结果")
     if ocr_contract.get("translationConsensusSafety") != "allow-large-difference-from-mixed-layout-only-when-a-normalized-translation-candidate-is-supported-by-at-least-two-image-families":
         fail(errors, "例句 OCR 只有至少两个图像家族支持相同规范化中文句时才允许大幅覆盖首轮结果")
     if ocr_contract.get("lineVariantReview") != "mark-source-or-translation-draft-for-review-when-corresponding-image-family-candidates-disagree":
@@ -387,6 +389,9 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "voteExampleOcrSource(originalValue, lineValue, rawValue)",
         "voteExampleOcrSourceImageFamily(originalValue, lineValue, rawValue)",
         "voteExampleOcrSourceImageFamilies(originalValue, originalLineValue, originalRawValue, contrastLineValue, contrastRawValue, binaryLineValue, binaryRawValue)",
+        "getExampleOcrSourceQualityScore(value)",
+        "selectExampleOcrSourceConsensus(families)",
+        "this.isSafeExampleOcrSourceRefinement(lines[layoutIndex], sourceVote.text, sourceConfidence, sourceVote)",
         "voteExampleOcrTranslationImageFamily(originalValue, lineValue, rawValue)",
         "voteExampleOcrTranslationImageFamilies(originalValue, originalLineValue, originalRawValue, contrastLineValue, contrastRawValue, binaryLineValue, binaryRawValue)",
         "getExampleOcrTranslationQualityScore(value)",
