@@ -22460,12 +22460,13 @@ class KrVocabApp {
     return true;
   }
 
-  startWordCardPronunciationNoteEdit(event, wordId, mode = 'append') {
+  async startWordCardPronunciationNoteEdit(event, wordId, mode = 'append') {
     if (event) {
       event.preventDefault();
       event.stopPropagation();
       if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
     }
+    const sourceControl = event?.currentTarget && typeof event.currentTarget.closest === 'function' ? event.currentTarget : null;
     const word = this.words.find(item => String(item.id) === String(wordId));
     if (!word) return false;
     const editMode = mode === 'replace' ? 'replace' : 'append';
@@ -22476,8 +22477,10 @@ class KrVocabApp {
       return true;
     }
     const previousInput = document.querySelector('.word-card-pronunciation-note-inline-input');
-    if (previousInput && !this.saveWordCardPronunciationNote(previousInput, previousInput.dataset.pronunciationNoteWordId)) return false;
-    const sourceControl = event?.currentTarget && typeof event.currentTarget.closest === 'function' ? event.currentTarget : null;
+    if (previousInput) {
+      const previousSaved = await this.saveWordCardPronunciationNote(previousInput, previousInput.dataset.pronunciationNoteWordId);
+      if (!previousSaved) return false;
+    }
     const card = this.findWordCardById(wordId);
     const scope = sourceControl?.closest('.word-pronunciation-row, .detail-pronunciation-note-controls')
       || card?.querySelector('.word-pronunciation-row');
@@ -22523,7 +22526,7 @@ class KrVocabApp {
     return true;
   }
 
-  saveWordCardPronunciationNote(input, wordId) {
+  async saveWordCardPronunciationNote(input, wordId) {
     if (!input || input.dataset.committed === 'true') return false;
     const word = this.words.find(item => String(item.id) === String(wordId));
     if (!word) return false;
@@ -22559,7 +22562,10 @@ class KrVocabApp {
     const editTime = Math.max(Date.now(), Number(word.updatedAt || 0) + 1);
     word.userEditedAt = editTime;
     word.updatedAt = editTime;
-    const persisted = this.saveData();
+    let persisted = this.saveData({ reportFailure: false });
+    if (!persisted && this._lastSaveDataDurablePromise) {
+      persisted = await this.confirmLastSaveDataDurableFallback();
+    }
     if (!persisted) {
       word.pronunciationNote = previousNote;
       word.userEditedAt = previousState.userEditedAt;
@@ -22569,7 +22575,8 @@ class KrVocabApp {
       if (previousState.pending && this.savePendingCloudChanges) this.savePendingCloudChanges(previousState.pending);
       if (this.refreshWordFingerprints) this.refreshWordFingerprints();
       delete input.dataset.committed;
-      input.focus();
+      if (input.isConnected) input.focus();
+      this.showToast('⚠️ 保存失败：浏览器的 localStorage 与 IndexedDB 均未能持久保存，请保留当前窗口并检查存储权限后重试');
       return false;
     }
     this.refreshWordCardPronunciationNote(word.id);
@@ -22578,7 +22585,7 @@ class KrVocabApp {
     return true;
   }
 
-  deleteWordCardPronunciationNote(event, wordId) {
+  async deleteWordCardPronunciationNote(event, wordId) {
     if (event) {
       event.preventDefault();
       event.stopPropagation();
@@ -22596,7 +22603,10 @@ class KrVocabApp {
     const editTime = Math.max(Date.now(), Number(word.updatedAt || 0) + 1);
     word.userEditedAt = editTime;
     word.updatedAt = editTime;
-    const persisted = this.saveData();
+    let persisted = this.saveData({ reportFailure: false });
+    if (!persisted && this._lastSaveDataDurablePromise) {
+      persisted = await this.confirmLastSaveDataDurableFallback();
+    }
     if (!persisted) {
       word.pronunciationNote = previousNote;
       word.userEditedAt = previousState.userEditedAt;
@@ -22604,6 +22614,7 @@ class KrVocabApp {
       word.fieldUpdatedAt = previousState.fieldUpdatedAt;
       if (previousState.pending && this.savePendingCloudChanges) this.savePendingCloudChanges(previousState.pending);
       if (this.refreshWordFingerprints) this.refreshWordFingerprints();
+      this.showToast('⚠️ 删除失败：浏览器的 localStorage 与 IndexedDB 均未能持久保存，请保留当前窗口并检查存储权限后重试');
       return false;
     }
     this.refreshWordCardPronunciationNote(word.id);

@@ -705,6 +705,26 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
                 fail(errors, f"{relative_path}: 仍包含自动相近表达实现 {token}")
 
     pronunciation_contract = contract["uiContracts"]["inlinePronunciationNote"]
+    if pronunciation_contract.get("emptyActivationPersistence") == "no-write-no-failure-feedback":
+        start_note_match = re.search(
+            r"async\s+startWordCardPronunciationNoteEdit\([^)]*\)\s*\{(.*?)\n\s*async\s+saveWordCardPronunciationNote",
+            content,
+            re.DOTALL,
+        )
+        start_note_body = start_note_match.group(1) if start_note_match else ""
+        if not start_note_body or "this.saveData(" in start_note_body:
+            fail(errors, f"{relative_path}: 发音备注＋打开空白编辑器时不得直接写存储")
+    if pronunciation_contract.get("indexedDbFallback") == "await-queued-transaction-before-success-or-failure":
+        required_note_durability_tokens = (
+            "async saveWordCardPronunciationNote(input, wordId)",
+            "async deleteWordCardPronunciationNote(event, wordId)",
+            "let persisted = this.saveData({ reportFailure: false });",
+            "persisted = await this.confirmLastSaveDataDurableFallback();",
+            "浏览器的 localStorage 与 IndexedDB 均未能持久保存",
+        )
+        for token in required_note_durability_tokens:
+            if token not in content:
+                fail(errors, f"{relative_path}: 发音备注双层耐久保存缺少实现标记 {token}")
     if "similar-word-card-title" in pronunciation_contract["contexts"]:
         required_similar_note_tokens = (
             "const cleanPronunciationNote = typeof w.pronunciationNote === 'string' ? w.pronunciationNote.trim() : '';",

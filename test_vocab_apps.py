@@ -1928,8 +1928,14 @@ class VocabAppTester:
             "word.pronunciationNote = nextNote;",
             "word.userEditedAt = editTime;",
             "word.updatedAt = editTime;",
-            "const persisted = this.saveData();",
+            "async startWordCardPronunciationNoteEdit(event, wordId, mode = 'append')",
+            "async saveWordCardPronunciationNote(input, wordId)",
+            "async deleteWordCardPronunciationNote(event, wordId)",
+            "let persisted = this.saveData({ reportFailure: false });",
+            "persisted = await this.confirmLastSaveDataDurableFallback();",
             "if (!persisted) {",
+            "delete input.dataset.committed;",
+            "浏览器的 localStorage 与 IndexedDB 均未能持久保存",
             "this.refreshWordCardPronunciationNote(word.id);",
             "'userNote', 'pronunciationNote'",
         ))
@@ -1937,7 +1943,7 @@ class VocabAppTester:
         save_end = content.find('deleteWordCardPronunciationNote(event, wordId)', save_start)
         pronunciation_save_body = content[save_start:save_end] if save_start >= 0 and save_end > save_start else ''
         pronunciation_note_field_isolation = 'word.userNote' not in pronunciation_save_body and 'refreshUserNoteReadOnlyViews' not in pronunciation_save_body
-        self.assert_true(pronunciation_note_inline_persistence and pronunciation_note_field_isolation, f"[{lang_name}] 发音备注-独立字段持久化与逐字段云同步", "发音备注未更新时间、未经过 saveData、未登记云同步字段，或错误读写了 userNote")
+        self.assert_true(pronunciation_note_inline_persistence and pronunciation_note_field_isolation, f"[{lang_name}] 发音备注-独立字段双层耐久持久化与逐字段云同步", "发音备注未等待 localStorage/IndexedDB 任一层确认、未完整回滚草稿与待办、未登记云同步字段，或错误读写了 userNote")
 
         pronunciation_note_automatic_tag = all(token in content for token in (
             "const pronunciationTag = '发音';",
@@ -9921,6 +9927,132 @@ class VocabAppTester:
                 bool(pronunciation_note_crud and all(pronunciation_note_crud.values())),
                 f"[{lang_name}] 浏览器发音备注-空白追加、点击已有文字回填替换、取消、删除及云同步字段追踪",
                 f"发音备注与内容说明隔离流程失败: {pronunciation_note_crud}",
+            )
+
+            pronunciation_note_durable_fallback = driver.execute_async_script("""
+                const done = arguments[arguments.length - 1];
+                (async () => {
+                  const app = window.app;
+                  const source = app?.words?.find(word => word && word.id && word.reading) || app?.words?.[0];
+                  if (!app || !source) {
+                    done(null);
+                    return;
+                  }
+                  if (app._durableSnapshotQueue) await app._durableSnapshotQueue.catch(() => false);
+                  const sourceId = String(source.id);
+                  const originalWord = JSON.parse(JSON.stringify(source));
+                  const originalStorage = localStorage.getItem(app.STORAGE_KEY);
+                  const originalPending = JSON.parse(JSON.stringify(app.getPendingCloudChanges()));
+                  const originalViewState = {
+                    currentFilter: app.currentFilter,
+                    subFilter: app.subFilter,
+                    searchQuery: app.searchQuery,
+                    currentPage: app.currentPage,
+                    selectedPartOfSpeech: Array.from(app.selectedPartOfSpeech || []),
+                    selectedTags: Array.from(app.selectedTags || []),
+                  };
+                  const originalQueueDurableSnapshot = app.queueDurableSnapshot;
+                  const storagePrototype = Object.getPrototypeOf(localStorage);
+                  const originalSetItem = storagePrototype.setItem;
+                  const durableNote = `IndexedDB发音备注兜底_${Date.now()}`;
+                  let result = null;
+                  try {
+                    source.pronunciationNote = '';
+                    source.tags = (Array.isArray(source.tags) ? source.tags : []).filter(tag => tag !== '发音');
+                    app.currentFilter = 'all';
+                    app.subFilter = 'all';
+                    app.searchQuery = String(source.word || '').toLowerCase();
+                    app.currentPage = 1;
+                    app.selectedPartOfSpeech = new Set();
+                    app.selectedTags = new Set();
+                    app.renderWordList();
+                    app.showDetailModal(sourceId);
+                    const controls = document.getElementById('detailPronunciationNoteControls');
+                    const addButton = controls?.querySelector('.word-card-pronunciation-note-add-btn');
+                    const originalSaveData = app.saveData;
+                    let activationSaveCalls = 0;
+                    app.saveData = function(...args) {
+                      activationSaveCalls += 1;
+                      return originalSaveData.apply(this, args);
+                    };
+                    addButton?.click();
+                    app.saveData = originalSaveData;
+                    let input = controls?.querySelector('.word-card-pronunciation-note-inline-input');
+                    const plusOnlyOpenedBlank = activationSaveCalls === 0
+                      && input?.value === ''
+                      && !document.getElementById('toast')?.textContent.includes('保存失败');
+
+                    storagePrototype.setItem = function(key, value) {
+                      if (key === app.STORAGE_KEY || key === app.PENDING_CLOUD_KEY) {
+                        throw new DOMException('模拟 localStorage 容量受限', 'QuotaExceededError');
+                      }
+                      return originalSetItem.call(this, key, value);
+                    };
+                    if (input) input.value = durableNote;
+                    const fallbackSaved = await app.saveWordCardPronunciationNote(input, sourceId) === true;
+                    const durableSnapshot = await DurableStorage.getItem(app.STORAGE_KEY);
+                    const durableWord = durableSnapshot?.words?.find(word => String(word.id) === sourceId);
+                    const refreshedControls = document.getElementById('detailPronunciationNoteControls');
+                    const indexedDbConfirmed = durableWord?.pronunciationNote === durableNote;
+                    const viewsRefreshed = source.pronunciationNote === durableNote
+                      && refreshedControls?.querySelector('.pronunciation-note-text')?.textContent === durableNote
+                      && app.findWordCardById(sourceId)?.querySelector('.pronunciation-note-text')?.textContent === durableNote;
+                    const noFalseFailureToast = !document.getElementById('toast')?.textContent.includes('保存失败');
+
+                    const retryAddButton = refreshedControls?.querySelector('.word-card-pronunciation-note-add-btn');
+                    retryAddButton?.click();
+                    input = refreshedControls?.querySelector('.word-card-pronunciation-note-inline-input');
+                    if (input) input.value = '双层失败时应保留的草稿';
+                    const pendingBeforeFailure = JSON.stringify(app.getPendingCloudChanges());
+                    app.queueDurableSnapshot = () => null;
+                    const failedSaveRejected = await app.saveWordCardPronunciationNote(input, sourceId) === false;
+                    const failedSaveKeptDraft = input?.isConnected === true
+                      && input?.value === '双层失败时应保留的草稿'
+                      && input?.dataset.committed !== 'true';
+                    const failedSaveRolledBack = source.pronunciationNote === durableNote
+                      && JSON.stringify(app.getPendingCloudChanges()) === pendingBeforeFailure;
+                    const failedSaveReportedOnce = document.getElementById('toast')?.textContent.includes('localStorage 与 IndexedDB 均未能持久保存') === true;
+                    result = {
+                      plusOnlyOpenedBlank,
+                      fallbackSaved,
+                      indexedDbConfirmed,
+                      viewsRefreshed,
+                      noFalseFailureToast,
+                      failedSaveRejected,
+                      failedSaveKeptDraft,
+                      failedSaveRolledBack,
+                      failedSaveReportedOnce,
+                    };
+                  } finally {
+                    storagePrototype.setItem = originalSetItem;
+                    app.queueDurableSnapshot = originalQueueDurableSnapshot;
+                    Object.keys(source).forEach(key => delete source[key]);
+                    Object.assign(source, originalWord);
+                    if (originalStorage === null) SafeStorage.removeItem(app.STORAGE_KEY);
+                    else SafeStorage.setItem(app.STORAGE_KEY, originalStorage);
+                    app.savePendingCloudChanges(originalPending);
+                    app.refreshWordFingerprints();
+                    await app.persistDurableSnapshot();
+                    app.currentFilter = originalViewState.currentFilter;
+                    app.subFilter = originalViewState.subFilter;
+                    app.searchQuery = originalViewState.searchQuery;
+                    app.currentPage = originalViewState.currentPage;
+                    app.selectedPartOfSpeech = new Set(originalViewState.selectedPartOfSpeech);
+                    app.selectedTags = new Set(originalViewState.selectedTags);
+                    app.renderWordList();
+                    app.closeDetailModal();
+                  }
+                  done(result);
+                })().catch(error => done({error: String(error && error.message || error)}));
+            """)
+            self.assert_true(
+                bool(
+                    pronunciation_note_durable_fallback
+                    and not pronunciation_note_durable_fallback.get('error')
+                    and all(pronunciation_note_durable_fallback.values())
+                ),
+                f"[{lang_name}] 浏览器发音备注＋-空白激活零写入且 localStorage 失败后等待 IndexedDB",
+                f"发音备注＋仍会误触保存、IndexedDB 兜底前误报，或双层失败未回滚保留草稿: {pronunciation_note_durable_fallback}",
             )
 
             detail_scroll_reset = driver.execute_script("""
