@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contractVersion": "2026-12-09.2",
+  "contractVersion": "2026-12-09.3",
   "authority": {
     "qualityContract": "config/quality-contract.json",
     "architecture": "docs/architecture.md",
@@ -138,6 +138,10 @@
     },
     "cardActions": {
       "statusPlacement": "card header before rating",
+      "statusContexts": ["list-card", "detail-modal", "similar-word-card", "review-card"],
+      "statusMutationDurability": "verified-localStorage-or-confirmed-IndexedDB-before-result",
+      "statusMutationFailureBehavior": "rollback-mastered-metadata-and-pending-cloud-state",
+      "statusMutationInFlightGuard": true,
       "footerActions": [
         "speak",
         "edit",

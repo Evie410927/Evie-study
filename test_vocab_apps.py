@@ -1549,13 +1549,14 @@ class VocabAppTester:
 
         persistence_gated_feedback = (
             content.count('const persisted = this.saveData();') >= 4
-            and content.count('if (!persisted) return;') >= 4
+            and content.count('if (!persisted) return;') >= 3
             and 'let persisted = this.saveData({ reportFailure: false });' in content
             and 'persisted = await this.confirmLastSaveDataDurableFallback();' in content
             and 'this.words = JSON.parse(wordsBeforeSave);' in content
             and 'persistDirectWordMutationWithFallback(snapshot, failureMessage)' in content
             and 'const locallyPersisted = this.saveData({ reportFailure: false });' in content
             and 'if (!persisted) return false;' in content
+            and 'this._lastMasteredMutationPromise = guardedPersistence;' in content
         )
         self.assert_true(persistence_gated_feedback, f"[{lang_name}] 持久化-编辑、相近表达、状态、删除、导入和清空仅在落盘成功后提示完成", "部分编辑入口仍可能在持久化失败后显示成功或继续完成后续动作")
 
@@ -1749,6 +1750,21 @@ class VocabAppTester:
         ))
         status_before_rating = content.find('class="similar-word-status-btn ${w.mastered') < content.find("this.renderStarRating(w, 'similar-word-rating')")
         self.assert_true(similar_word_status_control and status_before_rating, f"[{lang_name}] 相近表达-卡片星级左侧显示可切换的学习中/已掌握状态", "相近词卡片缺少状态按钮、未复用星级控件、状态未同步，或状态按钮没有位于星级左侧")
+
+        mastered_status_durable_fallback = all(token in content for token in (
+            'setMasteredMutationPending(wordId, pending)',
+            'if (this._masteredMutationInFlight) return false;',
+            'const mutationSnapshot = this.captureDirectWordMutationState();',
+            "this.persistDirectWordMutationWithFallback(mutationSnapshot, '⚠️ 学习状态保存失败",
+            'this.setMasteredMutationPending(id, true);',
+            'this._lastMasteredMutationPromise = guardedPersistence;',
+            'if (!persisted) return false;',
+        ))
+        self.assert_true(
+            mastered_status_durable_fallback,
+            f"[{lang_name}] 学习状态-列表详情复习相近表达共用双层耐久切换与失败回滚",
+            "toggleMastered 缺少 localStorage/IndexedDB 双层确认、重复切换守卫或回滚后的视图同步",
+        )
 
         detail_header_status_control = all(token in content for token in (
             'id="detailMasteredBtn" type="button"',
@@ -9415,6 +9431,104 @@ class VocabAppTester:
                 bool(similar_status_toggle and all(similar_status_toggle.values())),
                 f"[{lang_name}] 浏览器相近表达-状态按钮位于星级左侧且点击切换、持久化与原位同步完整",
                 f"相近表达状态切换真实交互失败: {similar_status_toggle}",
+            )
+
+            mastered_status_durable_runtime = driver.execute_async_script("""
+                const done = arguments[arguments.length - 1];
+                (async () => {
+                  const app = window.app;
+                  const target = app?.words?.[0];
+                  if (!app || !target) {
+                    done(null);
+                    return;
+                  }
+                  if (app._durableSnapshotQueue) await app._durableSnapshotQueue.catch(() => false);
+                  const targetId = String(target.id);
+                  const originalMastered = Boolean(target.mastered);
+                  const originalWordsJson = JSON.stringify(app.words);
+                  const originalStorage = localStorage.getItem(app.STORAGE_KEY);
+                  const originalPending = JSON.parse(JSON.stringify(app.getPendingCloudChanges()));
+                  const originalQueueDurableSnapshot = app.queueDurableSnapshot;
+                  const storagePrototype = Object.getPrototypeOf(localStorage);
+                  const originalSetItem = storagePrototype.setItem;
+                  let result = null;
+                  try {
+                    app.showDetailModal(targetId);
+                    const detailButton = document.getElementById('detailMasteredBtn');
+                    storagePrototype.setItem = function(key, value) {
+                      if (key === app.STORAGE_KEY || key === app.PENDING_CLOUD_KEY) {
+                        throw new DOMException('模拟学习状态 localStorage 容量受限', 'QuotaExceededError');
+                      }
+                      return originalSetItem.call(this, key, value);
+                    };
+                    const toast = document.getElementById('toast');
+                    if (toast) toast.textContent = '';
+                    const fallbackPromise = app.toggleMastered(targetId);
+                    const guardActive = app._masteredMutationInFlight === true;
+                    const controlsLocked = detailButton?.disabled === true && detailButton?.getAttribute('aria-busy') === 'true';
+                    const repeatedToggleBlocked = app.toggleMastered(targetId) === false;
+                    const fallbackSaved = await Promise.resolve(fallbackPromise) === true;
+                    const durableSnapshot = await DurableStorage.getItem(app.STORAGE_KEY);
+                    const durableWord = durableSnapshot?.words?.find(word => String(word.id) === targetId);
+                    const indexedDbConfirmed = Boolean(durableWord?.mastered) === !originalMastered;
+                    const refreshedWord = app.words.find(word => String(word.id) === targetId);
+                    const refreshedDetailButton = document.getElementById('detailMasteredBtn');
+                    const viewsSynchronized = Boolean(refreshedWord?.mastered) === !originalMastered
+                      && refreshedDetailButton?.getAttribute('aria-pressed') === (!originalMastered ? 'true' : 'false')
+                      && refreshedDetailButton?.disabled === false
+                      && !refreshedDetailButton?.hasAttribute('aria-busy');
+                    const noFalseFailureToast = !String(toast?.textContent || '').includes('保存失败');
+                    const guardReleased = app._masteredMutationInFlight !== true;
+
+                    app.words = JSON.parse(originalWordsJson);
+                    SafeStorage.setItem(app.STORAGE_KEY, originalWordsJson);
+                    app.savePendingCloudChanges(originalPending);
+                    app.refreshWordFingerprints();
+                    app.syncMasteredWidgets(targetId);
+                    const wordsBeforeDoubleFailure = JSON.stringify(app.words);
+                    const pendingBeforeDoubleFailure = JSON.stringify(app.getPendingCloudChanges());
+                    app.queueDurableSnapshot = () => Promise.resolve(false);
+                    if (toast) toast.textContent = '';
+                    const doubleFailureRejected = await Promise.resolve(app.toggleMastered(targetId)) === false;
+                    const rolledBackWord = app.words.find(word => String(word.id) === targetId);
+                    const doubleFailureRolledBack = JSON.stringify(app.words) === wordsBeforeDoubleFailure
+                      && JSON.stringify(app.getPendingCloudChanges()) === pendingBeforeDoubleFailure
+                      && Boolean(rolledBackWord?.mastered) === originalMastered;
+                    const doubleFailureReported = String(toast?.textContent || '').includes('localStorage 与 IndexedDB 均未能持久保存');
+                    result = {
+                      guardActive,
+                      controlsLocked,
+                      repeatedToggleBlocked,
+                      fallbackSaved,
+                      indexedDbConfirmed,
+                      viewsSynchronized,
+                      noFalseFailureToast,
+                      guardReleased,
+                      doubleFailureRejected,
+                      doubleFailureRolledBack,
+                      doubleFailureReported,
+                    };
+                  } finally {
+                    storagePrototype.setItem = originalSetItem;
+                    app.queueDurableSnapshot = originalQueueDurableSnapshot;
+                    app._masteredMutationInFlight = false;
+                    app.words = JSON.parse(originalWordsJson);
+                    if (originalStorage === null) SafeStorage.removeItem(app.STORAGE_KEY);
+                    else SafeStorage.setItem(app.STORAGE_KEY, originalStorage);
+                    app.savePendingCloudChanges(originalPending);
+                    app.refreshWordFingerprints();
+                    await app.persistDurableSnapshot();
+                    app.renderWordList();
+                    app.updateStats();
+                    app.closeDetailModal();
+                  }
+                  done(result);
+                })().catch(error => done({ error: String(error?.message || error) }));
+            """)
+            self.assert_true(
+                bool(mastered_status_durable_runtime and not mastered_status_durable_runtime.get("error") and all(mastered_status_durable_runtime.values())),
+                f"[{lang_name}] 浏览器学习状态-localStorage 失败等待 IndexedDB 且双层失败原子回滚",
+                f"学习中/已掌握切换的备用保存、控件同步、防重复或失败回滚异常: {mastered_status_durable_runtime}",
             )
 
             user_note_lifecycle = driver.execute_script("""

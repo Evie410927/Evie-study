@@ -6121,6 +6121,15 @@ class EnVocabApp {
     });
   }
 
+  setMasteredMutationPending(wordId, pending) {
+    document.querySelectorAll('[data-mastered-word-id]').forEach(button => {
+      if (String(button.dataset.masteredWordId || '') !== String(wordId)) return;
+      button.disabled = Boolean(pending);
+      if (pending) button.setAttribute('aria-busy', 'true');
+      else button.removeAttribute('aria-busy');
+    });
+  }
+
   renderUserNoteHtml(word, context = 'card') {
     if (!word || !word.id) return '';
     const note = typeof word.userNote === 'string' ? word.userNote.trim() : '';
@@ -11127,18 +11136,32 @@ class EnVocabApp {
   }
 
   toggleMastered(id) {
+    if (this._masteredMutationInFlight) return false;
     const word = this.words.find(w => String(w.id) === String(id));
-    if (word) {
-      word.mastered = !word.mastered;
-      word.updatedAt = Math.max(Date.now(), Number(word.updatedAt || 0) + 1);
-      if (this.markPendingCloudChanges) this.markPendingCloudChanges([String(word.id)], word.updatedAt);
-      const persisted = this.saveData();
+    if (!word) return false;
+    const mutationSnapshot = this.captureDirectWordMutationState();
+    word.mastered = !word.mastered;
+    word.updatedAt = Math.max(Date.now(), Number(word.updatedAt || 0) + 1);
+    if (this.markPendingCloudChanges) this.markPendingCloudChanges([String(word.id)], word.updatedAt);
+    const persistence = this.persistDirectWordMutationWithFallback(mutationSnapshot, '⚠️ 学习状态保存失败：浏览器的 localStorage 与 IndexedDB 均未能持久保存，请重试');
+    const finish = persisted => {
       this.renderWordList();
       this.syncMasteredWidgets(id);
       this.updateStats();
-      if (!persisted) return;
-      this.showToast(word.mastered ? '🌟 已标记为掌握' : '📖 标记为学习中');
-    }
+      if (!persisted) return false;
+      const savedWord = this.words.find(item => String(item.id) === String(id));
+      this.showToast(savedWord?.mastered ? '🌟 已标记为掌握' : '📖 标记为学习中');
+      return true;
+    };
+    if (!persistence || typeof persistence.then !== 'function') return finish(persistence);
+    this._masteredMutationInFlight = true;
+    this.setMasteredMutationPending(id, true);
+    const guardedPersistence = persistence.then(finish).finally(() => {
+      this._masteredMutationInFlight = false;
+      this.setMasteredMutationPending(id, false);
+    });
+    this._lastMasteredMutationPromise = guardedPersistence;
+    return guardedPersistence;
   }
 
   deleteWord(id) {

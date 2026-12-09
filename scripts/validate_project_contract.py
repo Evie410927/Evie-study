@@ -733,6 +733,31 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
     if similar_contract.get("directMutationInFlightGuard") is True and "if (this._similarWordMutationInFlight) return false;" not in content:
         fail(errors, f"{relative_path}: 相近表达直接变更缺少等待期间防重复事务守卫")
 
+    card_actions_contract = contract["uiContracts"]["cardActions"]
+    if card_actions_contract.get("statusMutationDurability") == "verified-localStorage-or-confirmed-IndexedDB-before-result":
+        for token in (
+            "setMasteredMutationPending(wordId, pending)",
+            "if (this._masteredMutationInFlight) return false;",
+            "const mutationSnapshot = this.captureDirectWordMutationState();",
+            "this.persistDirectWordMutationWithFallback(mutationSnapshot, '⚠️ 学习状态保存失败",
+            "this._lastMasteredMutationPromise = guardedPersistence;",
+        ):
+            if token not in content:
+                fail(errors, f"{relative_path}: 学习状态切换双层耐久缺少实现标记 {token}")
+    if card_actions_contract.get("statusMutationFailureBehavior") == "rollback-mastered-metadata-and-pending-cloud-state":
+        toggle_match = re.search(r"toggleMastered\(id\)\s*\{(.*?)\n\s*deleteWord\(id\)", content, re.DOTALL)
+        toggle_body = toggle_match.group(1) if toggle_match else ""
+        for token in (
+            "captureDirectWordMutationState()",
+            "persistDirectWordMutationWithFallback",
+            "if (!persisted) return false;",
+            "this.syncMasteredWidgets(id);",
+        ):
+            if token not in toggle_body:
+                fail(errors, f"{relative_path}: 学习状态切换失败回滚或视图恢复缺少实现标记 {token}")
+    if card_actions_contract.get("statusMutationInFlightGuard") is True and "this.setMasteredMutationPending(id, true);" not in content:
+        fail(errors, f"{relative_path}: 学习状态切换等待备用存储时未禁用同词条控件")
+
     pronunciation_contract = contract["uiContracts"]["inlinePronunciationNote"]
     if pronunciation_contract.get("emptyActivationPersistence") == "no-write-no-failure-feedback":
         start_note_match = re.search(
