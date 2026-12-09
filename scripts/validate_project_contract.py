@@ -709,6 +709,29 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         for token in forbidden_automatic_tokens:
             if token in content:
                 fail(errors, f"{relative_path}: 仍包含自动相近表达实现 {token}")
+    if similar_contract.get("directMutationDurability") == "verified-localStorage-or-confirmed-IndexedDB-before-result":
+        required_similar_durability_tokens = (
+            "captureDirectWordMutationState()",
+            "restoreDirectWordMutationState(snapshot)",
+            "persistDirectWordMutationWithFallback(snapshot, failureMessage)",
+            "const locallyPersisted = this.saveData({ reportFailure: false });",
+            "this.confirmLastSaveDataDurableFallback().then(indexedDbPersisted =>",
+            "const mutationSnapshot = this.captureDirectWordMutationState();",
+            "this._lastSimilarWordMutationPromise = guardedPersistence;",
+        )
+        for token in required_similar_durability_tokens:
+            if token not in content:
+                fail(errors, f"{relative_path}: 相近表达直接变更双层耐久缺少实现标记 {token}")
+    if similar_contract.get("directMutationFailureBehavior") == "rollback-relations-order-metadata-and-pending-cloud-state":
+        for token in (
+            "this.words = JSON.parse(snapshot.wordsJson);",
+            "this.savePendingCloudChanges(JSON.parse(snapshot.pendingJson || '{}'))",
+            "相近表达保存失败：浏览器的 localStorage 与 IndexedDB 均未能持久保存",
+        ):
+            if token not in content:
+                fail(errors, f"{relative_path}: 相近表达直接变更失败回滚缺少实现标记 {token}")
+    if similar_contract.get("directMutationInFlightGuard") is True and "if (this._similarWordMutationInFlight) return false;" not in content:
+        fail(errors, f"{relative_path}: 相近表达直接变更缺少等待期间防重复事务守卫")
 
     pronunciation_contract = contract["uiContracts"]["inlinePronunciationNote"]
     if pronunciation_contract.get("emptyActivationPersistence") == "no-write-no-failure-feedback":

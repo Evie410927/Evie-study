@@ -1548,12 +1548,14 @@ class VocabAppTester:
         self.assert_true(mobile_cloud_durable_fallback, f"[{lang_name}] 云同步-手机 localStorage 受限时使用 IndexedDB 持久化并在重载后恢复", "云端数据下载后仍只依赖 localStorage，手机端可能因存储限制误报持久化失败")
 
         persistence_gated_feedback = (
-            content.count('const persisted = this.saveData();') >= 7
-            and content.count('if (!persisted) return;') >= 6
+            content.count('const persisted = this.saveData();') >= 4
+            and content.count('if (!persisted) return;') >= 4
             and 'let persisted = this.saveData({ reportFailure: false });' in content
             and 'persisted = await this.confirmLastSaveDataDurableFallback();' in content
             and 'this.words = JSON.parse(wordsBeforeSave);' in content
-            and 'this.refreshSimilarWordPanels(targetWord.id);\n    this.refreshSimilarWordPanels(similarWord.id);\n    if (!persisted) return;' in content
+            and 'persistDirectWordMutationWithFallback(snapshot, failureMessage)' in content
+            and 'const locallyPersisted = this.saveData({ reportFailure: false });' in content
+            and 'if (!persisted) return false;' in content
         )
         self.assert_true(persistence_gated_feedback, f"[{lang_name}] 持久化-编辑、相近表达、状态、删除、导入和清空仅在落盘成功后提示完成", "部分编辑入口仍可能在持久化失败后显示成功或继续完成后续动作")
 
@@ -1606,6 +1608,23 @@ class VocabAppTester:
             'return manualIds',
         ))
         self.assert_true(similar_word_persistence, f"[{lang_name}] 相近表达-仅按人工关系不限量读取、去重并持久化", "相近表达未严格读取 manualSimilarWordIds，或缺少人工关系持久化")
+
+        similar_word_durable_fallback = all(token in content for token in (
+            'captureDirectWordMutationState()',
+            'restoreDirectWordMutationState(snapshot)',
+            'persistDirectWordMutationWithFallback(snapshot, failureMessage)',
+            'const locallyPersisted = this.saveData({ reportFailure: false });',
+            'this.confirmLastSaveDataDurableFallback().then(indexedDbPersisted =>',
+            'const mutationSnapshot = this.captureDirectWordMutationState();',
+            'if (this._similarWordMutationInFlight) return false;',
+            'this._lastSimilarWordMutationPromise = guardedPersistence;',
+            "this.savePendingCloudChanges(JSON.parse(snapshot.pendingJson || '{}'))",
+        ))
+        self.assert_true(
+            similar_word_durable_fallback,
+            f"[{lang_name}] 相近表达-新增删除排序等待 localStorage 或 IndexedDB 后再反馈并可回滚",
+            "相近表达直接变更缺少双层耐久确认、防重复守卫或失败回滚",
+        )
 
         similar_word_direct_card_sort = all(token in content for token in (
             '.similar-word-list {',
@@ -8976,6 +8995,94 @@ class VocabAppTester:
                 bool(similar_manual_crud and all(similar_manual_crud.values())),
                 f"[{lang_name}] 浏览器相近表达-自动快照失效、删除留空、＋库内搜索及人工添加不限量全流程",
                 f"相近表达手动增删真实交互失败: {similar_manual_crud}",
+            )
+
+            similar_word_durable_runtime = driver.execute_async_script("""
+                const done = arguments[arguments.length - 1];
+                (async () => {
+                  const app = window.app;
+                  const source = app?.words?.[0];
+                  const existingIds = new Set(source ? app.getSimilarWords(source, Number.POSITIVE_INFINITY).map(word => String(word.id)) : []);
+                  const target = app?.words?.find(word => source && word && String(word.id) !== String(source.id) && !existingIds.has(String(word.id)));
+                  if (!app || !source || !target) {
+                    done(null);
+                    return;
+                  }
+                  if (app._durableSnapshotQueue) await app._durableSnapshotQueue.catch(() => false);
+                  const sourceId = String(source.id);
+                  const targetId = String(target.id);
+                  const originalWordsJson = JSON.stringify(app.words);
+                  const originalStorage = localStorage.getItem(app.STORAGE_KEY);
+                  const originalPending = JSON.parse(JSON.stringify(app.getPendingCloudChanges()));
+                  const originalQueueDurableSnapshot = app.queueDurableSnapshot;
+                  const storagePrototype = Object.getPrototypeOf(localStorage);
+                  const originalSetItem = storagePrototype.setItem;
+                  let result = null;
+                  try {
+                    storagePrototype.setItem = function(key, value) {
+                      if (key === app.STORAGE_KEY || key === app.PENDING_CLOUD_KEY) {
+                        throw new DOMException('模拟相近表达 localStorage 容量受限', 'QuotaExceededError');
+                      }
+                      return originalSetItem.call(this, key, value);
+                    };
+                    const toast = document.getElementById('toast');
+                    if (toast) toast.textContent = '';
+                    const fallbackPromise = app.addSimilarWord(sourceId, targetId);
+                    const guardedDuringFallback = app._similarWordMutationInFlight === true;
+                    const repeatedMutationBlocked = app.addSimilarWord(sourceId, targetId) === false;
+                    const fallbackSaved = await Promise.resolve(fallbackPromise) === true;
+                    const durableSnapshot = await DurableStorage.getItem(app.STORAGE_KEY);
+                    const durableSource = durableSnapshot?.words?.find(word => String(word.id) === sourceId);
+                    const durableTarget = durableSnapshot?.words?.find(word => String(word.id) === targetId);
+                    const indexedDbConfirmed = durableSource?.manualSimilarWordIds?.map(String).includes(targetId)
+                      && durableTarget?.manualSimilarWordIds?.map(String).includes(sourceId);
+                    const noFalseFailureToast = !String(toast?.textContent || '').includes('保存失败');
+                    const guardReleased = app._similarWordMutationInFlight !== true;
+
+                    app.words = JSON.parse(originalWordsJson);
+                    SafeStorage.setItem(app.STORAGE_KEY, originalWordsJson);
+                    app.savePendingCloudChanges(originalPending);
+                    app.refreshWordFingerprints();
+                    const wordsBeforeDoubleFailure = JSON.stringify(app.words);
+                    const pendingBeforeDoubleFailure = JSON.stringify(app.getPendingCloudChanges());
+                    app.queueDurableSnapshot = () => Promise.resolve(false);
+                    if (toast) toast.textContent = '';
+                    const doubleFailureRejected = await Promise.resolve(app.addSimilarWord(sourceId, targetId)) === false;
+                    const doubleFailureRolledBack = JSON.stringify(app.words) === wordsBeforeDoubleFailure
+                      && JSON.stringify(app.getPendingCloudChanges()) === pendingBeforeDoubleFailure;
+                    const doubleFailureReported = String(toast?.textContent || '').includes('localStorage 与 IndexedDB 均未能持久保存');
+                    result = {
+                      guardedDuringFallback,
+                      repeatedMutationBlocked,
+                      fallbackSaved,
+                      indexedDbConfirmed,
+                      noFalseFailureToast,
+                      guardReleased,
+                      doubleFailureRejected,
+                      doubleFailureRolledBack,
+                      doubleFailureReported,
+                    };
+                  } finally {
+                    storagePrototype.setItem = originalSetItem;
+                    app.queueDurableSnapshot = originalQueueDurableSnapshot;
+                    app._similarWordMutationInFlight = false;
+                    app.words = JSON.parse(originalWordsJson);
+                    if (originalStorage === null) SafeStorage.removeItem(app.STORAGE_KEY);
+                    else SafeStorage.setItem(app.STORAGE_KEY, originalStorage);
+                    app.savePendingCloudChanges(originalPending);
+                    app.refreshWordFingerprints();
+                    await app.persistDurableSnapshot();
+                    app.renderWordList();
+                    app.updateStats();
+                    app.closeDetailModal();
+                  }
+                  done(result);
+                })().catch(error => done({ error: String(error?.message || error) }));
+            """)
+            self.assert_true(
+                bool(similar_word_durable_runtime and not similar_word_durable_runtime.get("error") and all(similar_word_durable_runtime.values())),
+                f"[{lang_name}] 浏览器相近表达＋-localStorage 失败等待 IndexedDB 且双层失败原子回滚",
+                f"相近表达直接变更的备用保存、防重复或失败回滚异常: {similar_word_durable_runtime}",
             )
 
             similar_card_sort = driver.execute_script("""

@@ -9816,6 +9816,43 @@ class JpVocabApp {
     }
   }
 
+  captureDirectWordMutationState() {
+    const pendingCloudChanges = this.getPendingCloudChanges ? this.getPendingCloudChanges() : {};
+    return {
+      wordsJson: JSON.stringify(Array.isArray(this.words) ? this.words : []),
+      pendingJson: JSON.stringify(pendingCloudChanges || {})
+    };
+  }
+
+  restoreDirectWordMutationState(snapshot) {
+    if (!snapshot || typeof snapshot.wordsJson !== 'string') return false;
+    try {
+      this.words = JSON.parse(snapshot.wordsJson);
+      SafeStorage.setItem(this.STORAGE_KEY, snapshot.wordsJson);
+      if (this.savePendingCloudChanges) this.savePendingCloudChanges(JSON.parse(snapshot.pendingJson || '{}'));
+      if (this.refreshWordFingerprints) this.refreshWordFingerprints();
+      this.renderWordList();
+      this.updateStats();
+      return true;
+    } catch (error) {
+      console.warn('Direct word mutation rollback failed:', error);
+      return false;
+    }
+  }
+
+  persistDirectWordMutationWithFallback(snapshot, failureMessage) {
+    const locallyPersisted = this.saveData({ reportFailure: false });
+    if (locallyPersisted) return true;
+    const fallbackPromise = this.confirmLastSaveDataDurableFallback().then(indexedDbPersisted => {
+      if (indexedDbPersisted) return true;
+      this.restoreDirectWordMutationState(snapshot);
+      this.showToast(failureMessage || '⚠️ 保存失败：浏览器的 localStorage 与 IndexedDB 均未能持久保存，请保留当前窗口并检查存储权限后重试');
+      return false;
+    });
+    this._lastDirectWordMutationDurabilityPromise = fallbackPromise;
+    return fallbackPromise;
+  }
+
   normalizeRating(value) {
     const rating = Number(value);
     if (!Number.isFinite(rating)) return 0;
@@ -14400,6 +14437,7 @@ class JpVocabApp {
   }
 
   persistSimilarWordOrder(targetWordId, container) {
+    if (this._similarWordMutationInFlight) return false;
     const targetWord = this.words.find(word => String(word.id) === String(targetWordId));
     if (!targetWord || !container) return false;
     const displayedIds = [...new Set(Array.from(container.querySelectorAll('.similar-word-chip')).map(card => String(card.dataset.similarWordId || '')).filter(Boolean))];
@@ -14407,14 +14445,22 @@ class JpVocabApp {
     const displayedSet = new Set(displayedIds);
     const nextIds = displayedIds.concat(currentIds.filter(id => !displayedSet.has(id)));
     if (nextIds.length === currentIds.length && nextIds.every((id, index) => id === currentIds[index])) return true;
+    const mutationSnapshot = this.captureDirectWordMutationState();
     targetWord.manualSimilarWordIds = nextIds;
     const editTime = Math.max(Date.now(), Number(targetWord.updatedAt || 0) + 1);
     targetWord.userEditedAt = editTime;
     targetWord.updatedAt = editTime;
-    const persisted = this.saveData();
-    this.refreshSimilarWordPanels(targetWord.id);
-    if (persisted) this.showToast('✅ 相近表达顺序已保存');
-    return persisted;
+    const persistence = this.persistDirectWordMutationWithFallback(mutationSnapshot, '⚠️ 相近表达顺序保存失败：浏览器的 localStorage 与 IndexedDB 均未能持久保存，请重试');
+    const finish = persisted => {
+      this.refreshSimilarWordPanels(targetWord.id);
+      if (persisted) this.showToast('✅ 相近表达顺序已保存');
+      return Boolean(persisted);
+    };
+    if (!persistence || typeof persistence.then !== 'function') return finish(persistence);
+    this._similarWordMutationInFlight = true;
+    const guardedPersistence = persistence.then(finish).finally(() => { this._similarWordMutationInFlight = false; });
+    this._lastSimilarWordMutationPromise = guardedPersistence;
+    return guardedPersistence;
   }
 
   handleSimilarWordCardClick(event, wordId) {
@@ -14524,9 +14570,11 @@ class JpVocabApp {
   }
 
   addSimilarWord(targetWordId, similarWordId, triggerElement = null) {
+    if (this._similarWordMutationInFlight) return false;
     const targetWord = this.words.find(word => String(word.id) === String(targetWordId));
     const similarWord = this.words.find(word => String(word.id) === String(similarWordId));
     if (!targetWord || !similarWord || targetWord.id === similarWord.id) return;
+    const mutationSnapshot = this.captureDirectWordMutationState();
     const sourceHost = triggerElement && typeof triggerElement.closest === 'function'
       ? triggerElement.closest('#detailSimilarBlock, #cardBackSimilarBlock')
       : null;
@@ -14547,29 +14595,51 @@ class JpVocabApp {
     similarWord.hiddenSimilarWordIds = Array.isArray(similarWord.hiddenSimilarWordIds) ? similarWord.hiddenSimilarWordIds.map(String) : [];
     if (!similarWord.manualSimilarWordIds.includes(String(targetWord.id))) similarWord.manualSimilarWordIds.push(String(targetWord.id));
     similarWord.hiddenSimilarWordIds = similarWord.hiddenSimilarWordIds.filter(id => id !== String(targetWord.id));
-    const persisted = this.saveData();
-    this.refreshSimilarWordPanels(targetWord.id);
-    this.refreshSimilarWordPanels(similarWord.id);
-    if (pickerState) this.restoreSimilarWordPickerState(pickerState.hostId, targetWord.id, pickerState.searchValue, pickerState.resultsScrollTop);
-    if (!persisted) return;
-    this.showToast(`✅ 已添加相近表达：${similarWord.word}`);
+    const persistence = this.persistDirectWordMutationWithFallback(mutationSnapshot, '⚠️ 相近表达保存失败：浏览器的 localStorage 与 IndexedDB 均未能持久保存，请重试');
+    const finish = persisted => {
+      this.refreshSimilarWordPanels(targetWord.id);
+      this.refreshSimilarWordPanels(similarWord.id);
+      if (pickerState) this.restoreSimilarWordPickerState(pickerState.hostId, targetWord.id, pickerState.searchValue, pickerState.resultsScrollTop);
+      if (!persisted) return false;
+      this.showToast(`✅ 已添加相近表达：${similarWord.word}`);
+      return true;
+    };
+    if (!persistence || typeof persistence.then !== 'function') return finish(persistence);
+    this._similarWordMutationInFlight = true;
+    if (triggerElement) {
+      triggerElement.disabled = true;
+      triggerElement.setAttribute('aria-busy', 'true');
+    }
+    const guardedPersistence = persistence.then(finish).finally(() => { this._similarWordMutationInFlight = false; });
+    this._lastSimilarWordMutationPromise = guardedPersistence;
+    return guardedPersistence;
   }
 
   removeSimilarWord(targetWordId, similarWordId) {
+    if (this._similarWordMutationInFlight) return false;
     const targetWord = this.words.find(word => String(word.id) === String(targetWordId));
     const similarWord = this.words.find(word => String(word.id) === String(similarWordId));
     if (!targetWord || !similarWord) return;
+    const mutationSnapshot = this.captureDirectWordMutationState();
     targetWord.manualSimilarWordIds = (Array.isArray(targetWord.manualSimilarWordIds) ? targetWord.manualSimilarWordIds : []).map(String).filter(id => id !== String(similarWord.id));
     targetWord.hiddenSimilarWordIds = Array.isArray(targetWord.hiddenSimilarWordIds) ? targetWord.hiddenSimilarWordIds.map(String) : [];
     if (!targetWord.hiddenSimilarWordIds.includes(String(similarWord.id))) targetWord.hiddenSimilarWordIds.push(String(similarWord.id));
     similarWord.manualSimilarWordIds = (Array.isArray(similarWord.manualSimilarWordIds) ? similarWord.manualSimilarWordIds : []).map(String).filter(id => id !== String(targetWord.id));
     similarWord.hiddenSimilarWordIds = Array.isArray(similarWord.hiddenSimilarWordIds) ? similarWord.hiddenSimilarWordIds.map(String) : [];
     if (!similarWord.hiddenSimilarWordIds.includes(String(targetWord.id))) similarWord.hiddenSimilarWordIds.push(String(targetWord.id));
-    const persisted = this.saveData();
-    this.refreshSimilarWordPanels(targetWord.id);
-    this.refreshSimilarWordPanels(similarWord.id);
-    if (!persisted) return;
-    this.showToast(`已双向删除相近关系：${similarWord.word}`);
+    const persistence = this.persistDirectWordMutationWithFallback(mutationSnapshot, '⚠️ 相近表达删除失败：浏览器的 localStorage 与 IndexedDB 均未能持久保存，请重试');
+    const finish = persisted => {
+      this.refreshSimilarWordPanels(targetWord.id);
+      this.refreshSimilarWordPanels(similarWord.id);
+      if (!persisted) return false;
+      this.showToast(`已双向删除相近关系：${similarWord.word}`);
+      return true;
+    };
+    if (!persistence || typeof persistence.then !== 'function') return finish(persistence);
+    this._similarWordMutationInFlight = true;
+    const guardedPersistence = persistence.then(finish).finally(() => { this._similarWordMutationInFlight = false; });
+    this._lastSimilarWordMutationPromise = guardedPersistence;
+    return guardedPersistence;
   }
 
   refreshSimilarWordPanels(targetWordId) {
