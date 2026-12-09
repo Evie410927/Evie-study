@@ -982,6 +982,11 @@ class VocabAppTester:
             'showExampleTextPasteInput(show = true) {',
             "event?.target?.id === 'exampleTextPasteInput'",
             'lines.length % 2 !== 0',
+            'const candidatePairs = [',
+            'const validPairs = candidatePairs.filter(pair => this.isSafeExampleOcrPairForDraft(pair));',
+            'if (validPairs.length !== 1)',
+            'pairs.push(validPairs[0]);',
+            '无法唯一识别为“当前语言原句 + 中文翻译”',
             'inserted !== pairs.length',
             'handleExampleOcrPaste(event) {',
             'await navigator.clipboard.read()',
@@ -8486,10 +8491,31 @@ class VocabAppTester:
                       && afterDirect[0].trans === existing.trans
                       && sources.every((source, index) => afterDirect[index + 1]?.example === source
                         && afterDirect[index + 1]?.trans === translations[index]);
-                    const beforeInvalid = JSON.stringify(afterDirect);
+                    const reverseSources = isKr ? [
+                      '이 돈은 버리는 셈 치고 한번 해 보자.',
+                      '이번엔 수업료를 낸 셈 치고 다시 시작했어.',
+                      '이거 비싸지도 않으니까 버리는 셈 치고 새로 하나 사자.'
+                    ] : sources;
+                    const reverseTranslations = isKr ? [
+                      '这笔钱就当扔了，试试也无妨。',
+                      '我就当这次是交学费，重新开始了。',
+                      '这东西也没多贵，就当扔了，买个新的吧。'
+                    ] : translations;
+                    const reversedText = [
+                      reverseTranslations[0] + '\\\\', reverseSources[0], '',
+                      reverseTranslations[1] + '\\\\', reverseSources[1], '',
+                      reverseTranslations[2] + '\\\\', reverseSources[2]
+                    ].join('\\n');
+                    const reversedHandled = app.handleExampleTextPaste(reversedText);
+                    const afterReversed = readRows();
+                    const reversedPairingExact = reversedHandled === true
+                      && afterReversed.length === 7
+                      && reverseSources.every((source, index) => afterReversed[index + 4]?.example === source
+                        && afterReversed[index + 4]?.trans === reverseTranslations[index]);
+                    const beforeInvalid = JSON.stringify(afterReversed);
                     const oddLinesRejectedAtomically = app.handleExampleTextPaste(`${sources[0]}\n${translations[0]}\n${sources[1]}`) === false
                       && JSON.stringify(readRows()) === beforeInvalid;
-                    const reversedLanguagesRejectedAtomically = app.handleExampleTextPaste(`${translations[0]}\n${sources[0]}`) === false
+                    const invalidLanguagesRejectedAtomically = app.handleExampleTextPaste(`${translations[0]}\n${translations[1]}`) === false
                       && JSON.stringify(readRows()) === beforeInvalid;
 
                     const directSource = isKr ? '창문을 열었더니 답답한 기분이 좀 나아졌어.'
@@ -8502,9 +8528,9 @@ class VocabAppTester:
                     const directClipboardResult = await app.pasteExampleTextPairs();
                     const afterClipboard = readRows();
                     const directClipboardAppended = directClipboardResult === true
-                      && afterClipboard.length === 5
-                      && afterClipboard[4]?.example === directSource
-                      && afterClipboard[4]?.trans === directTranslation;
+                      && afterClipboard.length === 8
+                      && afterClipboard[7]?.example === directSource
+                      && afterClipboard[7]?.trans === directTranslation;
 
                     Object.defineProperty(navigator, 'clipboard', {
                       configurable:true,
@@ -8527,15 +8553,16 @@ class VocabAppTester:
                     const afterManual = readRows();
                     const manualFallbackAppended = manualResult === true
                       && manualPrevented
-                      && afterManual.length === 6
-                      && afterManual[5]?.example === manualSource
-                      && afterManual[5]?.trans === manualTranslation
+                      && afterManual.length === 9
+                      && afterManual[8]?.example === manualSource
+                      && afterManual[8]?.trans === manualTranslation
                       && textInput?.hidden === true;
                     const statusReportsAppend = document.getElementById('exampleImageOcrStatus')?.textContent.includes('已有例句保持不变');
                     done({
                       directPairingExact,
+                      reversedPairingExact,
                       oddLinesRejectedAtomically,
-                      reversedLanguagesRejectedAtomically,
+                      invalidLanguagesRejectedAtomically,
                       directClipboardAppended,
                       fallbackTextareaFocused,
                       manualFallbackAppended,
@@ -8558,7 +8585,7 @@ class VocabAppTester:
                     and not example_text_paste.get("error")
                     and all(value is True for value in example_text_paste.values())
                 ),
-                f"[{lang_name}] 浏览器例句纯文本粘贴-严格配对、整批拒绝、剪贴板直读与无覆盖追加",
+                f"[{lang_name}] 浏览器例句纯文本粘贴-正反顺序严格配对、整批拒绝、剪贴板直读与无覆盖追加",
                 f"例句纯文本粘贴或安全追加失败: {example_text_paste}",
             )
 

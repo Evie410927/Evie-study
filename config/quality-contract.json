@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contractVersion": "2026-12-08.1",
+  "contractVersion": "2026-12-09.1",
   "authority": {
     "qualityContract": "config/quality-contract.json",
     "architecture": "docs/architecture.md",
@@ -313,8 +313,9 @@
       "clipboardButtonPresentation": "icon-only-30px-square-matching-file-button-footprint",
       "textClipboardApi": "navigator.clipboard.readText-on-user-gesture",
       "textClipboardFallback": "focus-page-textarea-for-ctrl-v-or-mobile-long-press",
-      "textPairFormat": "strict-alternating-non-empty-source-line-then-chinese-translation-line-with-blank-lines-ignored",
-      "textPairValidation": "reject-the-entire-paste-before-draft-mutation-when-line-count-is-odd-or-any-pair-has-the-wrong-language-script",
+      "textPairFormat": "strict-two-non-empty-lines-per-pair-in-either-source-then-chinese-or-chinese-then-source-order-with-blank-lines-ignored",
+      "textPairOrientation": "accept-exactly-one-script-valid-orientation-per-pair-and-normalize-to-source-plus-chinese",
+      "textPairValidation": "reject-the-entire-paste-before-draft-mutation-when-line-count-is-odd-or-any-pair-has-zero-or-multiple-script-valid-orientations",
       "textDraftFillPolicy": "reuse-empty-pair-first-then-append-without-overwriting-existing-example-drafts",
       "filePickerFallback": "separate-adjacent-image-button",
       "lowResolutionPreprocess": "upscale-small-images-on-canvas-with-bounded-dimensions-before-recognition",

@@ -4339,14 +4339,14 @@ body::-webkit-scrollbar,
             <div class="example-section-heading">
               <label class="form-label">例句</label>
               <div class="example-image-actions">
-                <button id="exampleTextPasteBtn" type="button" class="example-text-paste-btn" aria-label="粘贴日中例句文本" title="按外文原句、中文翻译两行一组直接填入" onclick="(window.app||window.vocabApp).pasteExampleTextPairs()">📝 <span>粘贴文本</span></button>
+                <button id="exampleTextPasteBtn" type="button" class="example-text-paste-btn" aria-label="粘贴日中例句文本" title="每组可按日语原句、中文翻译，或中文翻译、日语原句两行填入" onclick="(window.app||window.vocabApp).pasteExampleTextPairs()">📝 <span>粘贴文本</span></button>
                 <button id="exampleImageOcrBtn" type="button" class="example-image-ocr-btn" aria-label="粘贴并识别日中例句截图" title="粘贴识别：读取剪贴板图片；也可在弹窗内直接按 Ctrl+V" onclick="(window.app||window.vocabApp).pasteExampleOcrImages()">📋</button>
                 <button id="exampleImageFileBtn" type="button" class="example-image-file-btn" aria-label="从文件选择日中例句截图" title="从文件选择一张或多张截图" onclick="(window.app||window.vocabApp).selectExampleOcrImages()">🖼️</button>
                 <input id="exampleImageOcrInput" class="example-image-ocr-input" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" multiple onchange="(window.app||window.vocabApp).handleExampleOcrFiles(this)">
               </div>
             </div>
             <div id="exampleImagePasteZone" class="example-image-paste-zone" contenteditable="true" role="textbox" aria-label="在这里粘贴例句截图" aria-multiline="false" spellcheck="false" hidden>请按 Ctrl+V 粘贴截图；手机可长按此处选择“粘贴”</div>
-            <textarea id="exampleTextPasteInput" class="example-text-paste-input" rows="5" aria-label="在这里粘贴外文原句和中文翻译" placeholder="请按“外文原句、中文翻译”两行一组粘贴；组与组之间可留空行" hidden></textarea>
+            <textarea id="exampleTextPasteInput" class="example-text-paste-input" rows="5" aria-label="在这里粘贴日语原句和中文翻译" placeholder="每组可按“日语原句、中文翻译”或“中文翻译、日语原句”两行粘贴；组间可留空行" hidden></textarea>
             <div id="exampleImageOcrStatus" class="example-image-ocr-status" role="status" aria-live="polite"></div>
             <div id="examplePairsEditor" class="example-pairs-editor">
               <div class="example-pair-columns" aria-hidden="true"><span></span><span>日语原句</span><span>中文翻译</span><span></span></div>
@@ -12441,12 +12441,16 @@ class JpVocabApp {
     }
     const pairs = [];
     for (let index = 0; index < lines.length; index += 2) {
-      const pair = { example: lines[index], trans: lines[index + 1] };
-      if (!this.isSafeExampleOcrPairForDraft(pair)) {
-        this._lastExampleTextPasteError = `第 ${index / 2 + 1} 组不是完整的“当前语言原句 + 中文翻译”，已整批取消填入`;
+      const candidatePairs = [
+        { example: lines[index], trans: lines[index + 1] },
+        { example: lines[index + 1], trans: lines[index] }
+      ];
+      const validPairs = candidatePairs.filter(pair => this.isSafeExampleOcrPairForDraft(pair));
+      if (validPairs.length !== 1) {
+        this._lastExampleTextPasteError = `第 ${index / 2 + 1} 组无法唯一识别为“当前语言原句 + 中文翻译”，已整批取消填入`;
         return [];
       }
-      pairs.push(pair);
+      pairs.push(validPairs[0]);
     }
     return pairs;
   }

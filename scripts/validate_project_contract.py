@@ -376,10 +376,12 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         fail(errors, f"{relative_path}: 缺少例句纯文本后备输入区 #{ocr_contract['textPasteInputId']}")
     if ocr_contract.get("textClipboardApi") != "navigator.clipboard.readText-on-user-gesture":
         fail(errors, "例句纯文本入口必须在用户手势中优先读取剪贴板文字")
-    if ocr_contract.get("textPairFormat") != "strict-alternating-non-empty-source-line-then-chinese-translation-line-with-blank-lines-ignored":
-        fail(errors, "例句纯文本必须忽略空行并严格按外文原句、中文翻译两行一组解析")
-    if ocr_contract.get("textPairValidation") != "reject-the-entire-paste-before-draft-mutation-when-line-count-is-odd-or-any-pair-has-the-wrong-language-script":
-        fail(errors, "例句纯文本行数或文字系统不合法时必须整批拒绝且不得部分填入")
+    if ocr_contract.get("textPairFormat") != "strict-two-non-empty-lines-per-pair-in-either-source-then-chinese-or-chinese-then-source-order-with-blank-lines-ignored":
+        fail(errors, "例句纯文本必须忽略空行并允许外文/中文或中文/外文两种严格两行顺序")
+    if ocr_contract.get("textPairOrientation") != "accept-exactly-one-script-valid-orientation-per-pair-and-normalize-to-source-plus-chinese":
+        fail(errors, "例句纯文本必须只采用唯一通过文字系统安全校验的方向")
+    if ocr_contract.get("textPairValidation") != "reject-the-entire-paste-before-draft-mutation-when-line-count-is-odd-or-any-pair-has-zero-or-multiple-script-valid-orientations":
+        fail(errors, "例句纯文本行数或配对方向不明确时必须整批拒绝且不得部分填入")
     if ocr_contract.get("textDraftFillPolicy") != "reuse-empty-pair-first-then-append-without-overwriting-existing-example-drafts":
         fail(errors, "例句纯文本必须复用完整空行后追加且不得覆盖已有草稿")
     expected_ocr_languages = repr(language_profile.get("ocrLanguages", []))
@@ -405,6 +407,10 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "showExampleTextPasteInput(show = true)",
         "event?.target?.id === 'exampleTextPasteInput'",
         "lines.length % 2 !== 0",
+        "const candidatePairs = [",
+        "const validPairs = candidatePairs.filter(pair => this.isSafeExampleOcrPairForDraft(pair));",
+        "if (validPairs.length !== 1)",
+        "pairs.push(validPairs[0]);",
         "inserted !== pairs.length",
         "await navigator.clipboard.read()",
         "handleExampleOcrPaste(event)",
