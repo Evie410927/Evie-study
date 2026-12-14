@@ -9783,7 +9783,10 @@ class JpVocabApp {
 
   saveData(options = {}) {
     const reportFailure = options.reportFailure !== false;
+    const saveAttemptId = (Number(this._saveDataAttemptId) || 0) + 1;
+    this._saveDataAttemptId = saveAttemptId;
     this._lastSaveDataDurablePromise = null;
+    this._lastSaveDataFailureFeedbackPromise = null;
     try {
       if (!Array.isArray(this.words)) this.words = [];
       this.words.forEach(word => this.normalizeWordTaxonomy(word));
@@ -9795,14 +9798,47 @@ class JpVocabApp {
       if (this.queueDurableSnapshot) this._lastSaveDataDurablePromise = this.queueDurableSnapshot();
       this.updateStats();
       if (!durable) {
-        if (reportFailure) this.showToast('⚠️ 保存失败：浏览器未能持久保存，请保留当前窗口并重试');
+        if (reportFailure) {
+          this.reportSaveDataFailureAfterDurableFallback(
+            this._lastSaveDataDurablePromise,
+            saveAttemptId,
+            '⚠️ 保存失败：浏览器未能持久保存，请保留当前窗口并重试'
+          );
+        }
         return false;
       }
       return true;
     } catch (e) {
-      if (reportFailure) this.showToast('⚠️ 保存失败：浏览器存储异常，请保留当前窗口并重试');
+      if (reportFailure) {
+        this.reportSaveDataFailureAfterDurableFallback(
+          this._lastSaveDataDurablePromise,
+          saveAttemptId,
+          '⚠️ 保存失败：浏览器存储异常，请保留当前窗口并重试'
+        );
+      }
       return false;
     }
+  }
+
+  reportSaveDataFailureAfterDurableFallback(pendingSnapshot, saveAttemptId, failureMessage) {
+    const message = failureMessage || '⚠️ 保存失败：浏览器未能持久保存，请保留当前窗口并重试';
+    const reportCurrentFailure = () => {
+      if (Number(this._saveDataAttemptId) === Number(saveAttemptId)) this.showToast(message);
+      return false;
+    };
+    if (!pendingSnapshot || typeof pendingSnapshot.then !== 'function') {
+      const immediateResult = Promise.resolve(reportCurrentFailure());
+      this._lastSaveDataFailureFeedbackPromise = immediateResult;
+      return immediateResult;
+    }
+    const feedbackPromise = Promise.resolve(pendingSnapshot)
+      .then(indexedDbPersisted => indexedDbPersisted === true ? true : reportCurrentFailure())
+      .catch(error => {
+        console.warn('Deferred save failure confirmation failed:', error);
+        return reportCurrentFailure();
+      });
+    this._lastSaveDataFailureFeedbackPromise = feedbackPromise;
+    return feedbackPromise;
   }
 
   async confirmLastSaveDataDurableFallback() {

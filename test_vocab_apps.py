@@ -1378,6 +1378,20 @@ class VocabAppTester:
             "普通词条编辑仍会在 IndexedDB 完成前误报失败，或缺少保存锁、两层耐久确认及失败回滚",
         )
 
+        deferred_save_failure_feedback = all(token in content for token in (
+            "const saveAttemptId = (Number(this._saveDataAttemptId) || 0) + 1;",
+            "this._lastSaveDataFailureFeedbackPromise = null;",
+            "this.reportSaveDataFailureAfterDurableFallback(",
+            "reportSaveDataFailureAfterDurableFallback(pendingSnapshot, saveAttemptId, failureMessage)",
+            "indexedDbPersisted === true ? true : reportCurrentFailure()",
+            "this._lastSaveDataFailureFeedbackPromise = feedbackPromise;",
+        ))
+        self.assert_true(
+            deferred_save_failure_feedback,
+            f"[{lang_name}] 通用保存失败提示-等待 IndexedDB 兜底结论后再反馈",
+            "saveData 默认失败提示仍在 IndexedDB 快照完成前弹出，可能出现实际保存成功却误报失败",
+        )
+
         detail_editor_returns_to_detail = all(token in content for token in (
             'id="detailEditBtn" type="button"',
             'this.openDetailWordEditor();',
@@ -7383,6 +7397,90 @@ class VocabAppTester:
                 bool(detail_rating_tag_preservation and all(detail_rating_tag_preservation.values())),
                 f"[{lang_name}] 浏览器详情弹窗-调整星级后原有 Tag 保持显示并持久化",
                 f"详情星级调整导致 Tag 丢失: {detail_rating_tag_preservation}",
+            )
+
+            save_data_deferred_feedback_runtime = driver.execute_async_script("""
+                const done = arguments[arguments.length - 1];
+                (async () => {
+                  const app = window.app;
+                  if (!app) {
+                    done(null);
+                    return;
+                  }
+                  if (app._durableSnapshotQueue) await app._durableSnapshotQueue.catch(() => false);
+                  const originalWordsJson = JSON.stringify(app.words);
+                  const originalStorage = localStorage.getItem(app.STORAGE_KEY);
+                  const originalPendingStorage = localStorage.getItem(app.PENDING_CLOUD_KEY);
+                  const originalPending = JSON.parse(JSON.stringify(app.getPendingCloudChanges()));
+                  const storagePrototype = Object.getPrototypeOf(localStorage);
+                  const originalSetItem = storagePrototype.setItem;
+                  const originalQueueDurableSnapshot = app.queueDurableSnapshot;
+                  const originalShowToast = app.showToast;
+                  const toastMessages = [];
+                  let result = null;
+                  try {
+                    app.showToast = message => toastMessages.push(String(message || ''));
+                    storagePrototype.setItem = function(key, value) {
+                      if (String(key) === String(app.PENDING_CLOUD_KEY)) {
+                        throw new DOMException('模拟仅待上传队列 localStorage 容量受限', 'QuotaExceededError');
+                      }
+                      return originalSetItem.call(this, key, value);
+                    };
+
+                    // 通用 saveData 默认仍会报告失败，但必须先等本次 IndexedDB 快照给出最终结论。
+                    app.savePendingCloudChanges(originalPending);
+                    const defaultReturnedFallback = app.saveData() === false;
+                    const defaultDidNotReportSynchronously = toastMessages.filter(message => message.includes('保存失败')).length === 0;
+                    const defaultFallbackSucceeded = await Promise.resolve(app._lastSaveDataFailureFeedbackPromise) === true;
+                    const defaultSuccessNoFailure = toastMessages.filter(message => message.includes('保存失败')).length === 0;
+                    const defaultOnlyPendingVolatile = SafeStorage.hasVolatileValue(app.PENDING_CLOUD_KEY)
+                      && !SafeStorage.hasVolatileValue(app.STORAGE_KEY);
+                    const durableSnapshot = await DurableStorage.getItem(app.STORAGE_KEY);
+                    const indexedDbSnapshotComplete = JSON.stringify(durableSnapshot?.words || []) === JSON.stringify(app.words || [])
+                      && JSON.stringify(durableSnapshot?.pendingCloudChanges || {}) === JSON.stringify(app.getPendingCloudChanges());
+
+                    toastMessages.length = 0;
+                    app.queueDurableSnapshot = () => Promise.resolve(false);
+                    const defaultDoubleReturnedFallback = app.saveData() === false;
+                    const defaultDoubleRejected = await Promise.resolve(app._lastSaveDataFailureFeedbackPromise) === false;
+                    const defaultFailureMessage = '⚠️ 保存失败：浏览器未能持久保存，请保留当前窗口并重试';
+                    const defaultDoubleFailureReportedOnce = toastMessages.filter(message => message === defaultFailureMessage).length === 1;
+
+                    result = {
+                      defaultReturnedFallback,
+                      defaultDidNotReportSynchronously,
+                      defaultFallbackSucceeded,
+                      defaultSuccessNoFailure,
+                      defaultOnlyPendingVolatile,
+                      indexedDbSnapshotComplete,
+                      defaultDoubleReturnedFallback,
+                      defaultDoubleRejected,
+                      defaultDoubleFailureReportedOnce,
+                    };
+                  } catch (error) {
+                    result = {error: String(error && (error.stack || error.message) || error)};
+                  } finally {
+                    storagePrototype.setItem = originalSetItem;
+                    app.queueDurableSnapshot = originalQueueDurableSnapshot;
+                    app.showToast = originalShowToast;
+                    app.words = JSON.parse(originalWordsJson);
+                    if (originalStorage === null) SafeStorage.removeItem(app.STORAGE_KEY);
+                    else SafeStorage.setItem(app.STORAGE_KEY, originalStorage);
+                    if (originalPendingStorage === null) SafeStorage.removeItem(app.PENDING_CLOUD_KEY);
+                    else SafeStorage.setItem(app.PENDING_CLOUD_KEY, originalPendingStorage);
+                    app.refreshWordFingerprints();
+                    await app.persistDurableSnapshot();
+                    app.updateStats();
+                  }
+                  done(result);
+                })();
+            """)
+            self.assert_true(
+                bool(save_data_deferred_feedback_runtime
+                     and not save_data_deferred_feedback_runtime.get('error')
+                     and all(save_data_deferred_feedback_runtime.values())),
+                f"[{lang_name}] 浏览器通用保存-saveData 延迟反馈且双层失败只提示一次",
+                f"通用 saveData 失败反馈耐久回归异常: {save_data_deferred_feedback_runtime}",
             )
 
             example_pair_edit_lifecycle = driver.execute_async_script("""
