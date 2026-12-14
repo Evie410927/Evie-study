@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contractVersion": "2026-12-09.3",
+  "contractVersion": "2026-12-14.1",
   "authority": {
     "qualityContract": "config/quality-contract.json",
     "architecture": "docs/architecture.md",
@@ -317,9 +317,11 @@
       "clipboardButtonPresentation": "icon-only-30px-square-matching-file-button-footprint",
       "textClipboardApi": "navigator.clipboard.readText-on-user-gesture",
       "textClipboardFallback": "focus-page-textarea-for-ctrl-v-or-mobile-long-press",
-      "textPairFormat": "strict-two-non-empty-lines-per-pair-in-either-source-then-chinese-or-chinese-then-source-order-with-blank-lines-ignored",
+      "textPairFormat": "plain-two-effective-lines-or-markdown-table-two-content-cells-or-one-content-cell-with-single-right-arrow-in-either-source-chinese-order",
+      "textMarkupNormalization": ["blank-lines", "markdown-hard-break-backslash", "html-whitespace-entities", "markdown-table-boundaries-and-separators", "standalone-backslash", "standalone-arrow"],
+      "textMarkupExtraction": "preserve-validated-data-row-even-before-table-separator-ignore-only-unsafe-adjacent-header-and-reject-ambiguous-content-columns",
       "textPairOrientation": "accept-exactly-one-script-valid-orientation-per-pair-and-normalize-to-source-plus-chinese",
-      "textPairValidation": "reject-the-entire-paste-before-draft-mutation-when-line-count-is-odd-or-any-pair-has-zero-or-multiple-script-valid-orientations",
+      "textPairValidation": "reject-the-entire-paste-before-draft-mutation-when-effective-plain-lines-are-unpaired-or-any-plain-or-markdown-pair-has-zero-or-multiple-script-valid-orientations",
       "textDraftFillPolicy": "reuse-empty-pair-first-then-append-without-overwriting-existing-example-drafts",
       "filePickerFallback": "separate-adjacent-image-button",
       "lowResolutionPreprocess": "upscale-small-images-on-canvas-with-bounded-dimensions-before-recognition",

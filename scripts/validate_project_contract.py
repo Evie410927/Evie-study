@@ -376,12 +376,23 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         fail(errors, f"{relative_path}: 缺少例句纯文本后备输入区 #{ocr_contract['textPasteInputId']}")
     if ocr_contract.get("textClipboardApi") != "navigator.clipboard.readText-on-user-gesture":
         fail(errors, "例句纯文本入口必须在用户手势中优先读取剪贴板文字")
-    if ocr_contract.get("textPairFormat") != "strict-two-non-empty-lines-per-pair-in-either-source-then-chinese-or-chinese-then-source-order-with-blank-lines-ignored":
-        fail(errors, "例句纯文本必须忽略空行并允许外文/中文或中文/外文两种严格两行顺序")
+    if ocr_contract.get("textPairFormat") != "plain-two-effective-lines-or-markdown-table-two-content-cells-or-one-content-cell-with-single-right-arrow-in-either-source-chinese-order":
+        fail(errors, "例句纯文本必须兼容普通两行与 Markdown 表格的双向原句/中文配对")
+    if ocr_contract.get("textMarkupNormalization") != [
+        "blank-lines",
+        "markdown-hard-break-backslash",
+        "html-whitespace-entities",
+        "markdown-table-boundaries-and-separators",
+        "standalone-backslash",
+        "standalone-arrow",
+    ]:
+        fail(errors, "例句纯文本 Markdown 归一化必须只清理契约允许的结构噪声")
+    if ocr_contract.get("textMarkupExtraction") != "preserve-validated-data-row-even-before-table-separator-ignore-only-unsafe-adjacent-header-and-reject-ambiguous-content-columns":
+        fail(errors, "例句纯文本表格提取必须保留可验证的数据首行并拒绝不明确内容列")
     if ocr_contract.get("textPairOrientation") != "accept-exactly-one-script-valid-orientation-per-pair-and-normalize-to-source-plus-chinese":
         fail(errors, "例句纯文本必须只采用唯一通过文字系统安全校验的方向")
-    if ocr_contract.get("textPairValidation") != "reject-the-entire-paste-before-draft-mutation-when-line-count-is-odd-or-any-pair-has-zero-or-multiple-script-valid-orientations":
-        fail(errors, "例句纯文本行数或配对方向不明确时必须整批拒绝且不得部分填入")
+    if ocr_contract.get("textPairValidation") != "reject-the-entire-paste-before-draft-mutation-when-effective-plain-lines-are-unpaired-or-any-plain-or-markdown-pair-has-zero-or-multiple-script-valid-orientations":
+        fail(errors, "例句纯文本有效内容未配对或配对方向不明确时必须整批拒绝且不得部分填入")
     if ocr_contract.get("textDraftFillPolicy") != "reuse-empty-pair-first-then-append-without-overwriting-existing-example-drafts":
         fail(errors, "例句纯文本必须复用完整空行后追加且不得覆盖已有草稿")
     expected_ocr_languages = repr(language_profile.get("ocrLanguages", []))
@@ -403,14 +414,24 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "async pasteExampleTextPairs()",
         "await navigator.clipboard.readText()",
         "parseExampleTextPairs(rawText)",
+        "decodeExampleTextPasteWhitespace(value)",
+        "normalizeExampleTextPasteLine(value)",
+        "splitExampleTextPasteTableCells(rawLine)",
+        "isExampleTextPasteTableSeparator(rawLine)",
+        "isExampleTextPasteStructuralNoise(value)",
+        "splitExampleTextPasteInlinePair(value)",
+        "validateExampleTextPastePair(first, second)",
         "handleExampleTextPaste(rawText)",
         "showExampleTextPasteInput(show = true)",
         "event?.target?.id === 'exampleTextPasteInput'",
-        "lines.length % 2 !== 0",
+        "line.split('→')",
+        "this.isExampleTextPasteTableSeparator(rawLines[index + 1] || '')",
+        "contentCells.length !== 2",
+        "pendingPlainLines.length % 2 !== 0",
         "const candidatePairs = [",
         "const validPairs = candidatePairs.filter(pair => this.isSafeExampleOcrPairForDraft(pair));",
-        "if (validPairs.length !== 1)",
-        "pairs.push(validPairs[0]);",
+        "return validPairs.length === 1 ? validPairs[0] : null;",
+        "pairs.push(pair);",
         "inserted !== pairs.length",
         "await navigator.clipboard.read()",
         "handleExampleOcrPaste(event)",

@@ -978,14 +978,24 @@ class VocabAppTester:
             'async pasteExampleTextPairs() {',
             'await navigator.clipboard.readText()',
             'parseExampleTextPairs(rawText) {',
+            'decodeExampleTextPasteWhitespace(value) {',
+            'normalizeExampleTextPasteLine(value) {',
+            'splitExampleTextPasteTableCells(rawLine) {',
+            'isExampleTextPasteTableSeparator(rawLine) {',
+            'isExampleTextPasteStructuralNoise(value) {',
+            'splitExampleTextPasteInlinePair(value) {',
+            'validateExampleTextPastePair(first, second) {',
             'handleExampleTextPaste(rawText) {',
             'showExampleTextPasteInput(show = true) {',
             "event?.target?.id === 'exampleTextPasteInput'",
-            'lines.length % 2 !== 0',
+            "line.split('→')",
+            "this.isExampleTextPasteTableSeparator(rawLines[index + 1] || '')",
+            'contentCells.length !== 2',
+            'pendingPlainLines.length % 2 !== 0',
             'const candidatePairs = [',
             'const validPairs = candidatePairs.filter(pair => this.isSafeExampleOcrPairForDraft(pair));',
-            'if (validPairs.length !== 1)',
-            'pairs.push(validPairs[0]);',
+            'return validPairs.length === 1 ? validPairs[0] : null;',
+            'pairs.push(pair);',
             '无法唯一识别为“当前语言原句 + 中文翻译”',
             'inserted !== pairs.length',
             'handleExampleOcrPaste(event) {',
@@ -8593,6 +8603,65 @@ class VocabAppTester:
                       && afterManual[8]?.trans === manualTranslation
                       && textInput?.hidden === true;
                     const statusReportsAppend = document.getElementById('exampleImageOcrStatus')?.textContent.includes('已有例句保持不变');
+                    const markdownSource = isKr ? '서로 가식적으로 대하지 말고 솔직하게 얘기하자.'
+                      : (isEn ? "Let's stop pretending with each other and talk honestly." : 'お互いに取り繕わず、率直に話そう。');
+                    const markdownTranslation = '别彼此虚情假意了，坦诚地聊聊吧。';
+                    const markdownText = [
+                      `|   | ${markdownSource} → ${markdownTranslation} |`,
+                      '| - | --------------------------------------------- |',
+                      '',
+                      '&#x20;',
+                      '\\\\',
+                      '| → |',
+                      '| - |'
+                    ].join('\\n');
+                    const markdownHandled = app.handleExampleTextPaste(markdownText);
+                    const afterMarkdown = readRows();
+                    const markdownTableNoiseExtractedExactly = markdownHandled === true
+                      && afterMarkdown.length === 10
+                      && afterMarkdown[9]?.example === markdownSource
+                      && afterMarkdown[9]?.trans === markdownTranslation
+                      && !/[|→\\\\]/.test(afterMarkdown[9]?.example || '')
+                      && !/[|→\\\\]/.test(afterMarkdown[9]?.trans || '');
+
+                    const twoCellSource = isKr ? '오늘은 서로 숨김없이 솔직하게 이야기해 보자.'
+                      : (isEn ? 'Let us speak openly and honestly with each other today.' : '今日はお互いに隠し事をせず、率直に話してみよう。');
+                    const twoCellTranslation = '今天彼此都别隐瞒，坦诚地聊一聊吧。';
+                    const twoCellTable = [
+                      '| 外文原句 | 中文翻译 |',
+                      '| --- | --- |',
+                      `| ${twoCellSource} | ${twoCellTranslation} |`
+                    ].join('\\n');
+                    const twoCellHandled = app.handleExampleTextPaste(twoCellTable);
+                    const afterTwoCell = readRows();
+                    const markdownTwoCellAndHeaderHandled = twoCellHandled === true
+                      && afterTwoCell.length === 11
+                      && afterTwoCell[10]?.example === twoCellSource
+                      && afterTwoCell[10]?.trans === twoCellTranslation;
+
+                    const arrowColumnSource = sources[0];
+                    const arrowColumnTranslation = translations[0];
+                    const arrowColumnTable = [
+                      `| ${arrowColumnSource} | → | ${arrowColumnTranslation} |`,
+                      '| --- | --- | --- |'
+                    ].join('\\n');
+                    const arrowColumnHandled = app.handleExampleTextPaste(arrowColumnTable);
+                    const afterArrowColumn = readRows();
+                    const markdownArrowColumnHandled = arrowColumnHandled === true
+                      && afterArrowColumn.length === 12
+                      && afterArrowColumn[11]?.example === arrowColumnSource
+                      && afterArrowColumn[11]?.trans === arrowColumnTranslation;
+
+                    const beforeUnknownText = JSON.stringify(afterArrowColumn);
+                    const unknownTextRejectedAtomically = app.handleExampleTextPaste([
+                      `| ${markdownSource} → ${markdownTranslation} |`,
+                      '这是一行无法解释的额外说明'
+                    ].join('\\n')) === false
+                      && JSON.stringify(readRows()) === beforeUnknownText;
+                    const structureOnlyRejectedWithoutMutation = app.handleExampleTextPaste([
+                      '&#x20;', '\\\\', '| → |', '| - |'
+                    ].join('\\n')) === false
+                      && JSON.stringify(readRows()) === beforeUnknownText;
                     done({
                       directPairingExact,
                       reversedPairingExact,
@@ -8601,6 +8670,11 @@ class VocabAppTester:
                       directClipboardAppended,
                       fallbackTextareaFocused,
                       manualFallbackAppended,
+                      markdownTableNoiseExtractedExactly,
+                      markdownTwoCellAndHeaderHandled,
+                      markdownArrowColumnHandled,
+                      unknownTextRejectedAtomically,
+                      structureOnlyRejectedWithoutMutation,
                       statusReportsAppend
                     });
                   } catch (error) {
