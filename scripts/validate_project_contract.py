@@ -828,6 +828,30 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
                 css_block = re.search(rf"{re.escape(selector)}\s*\{{([^}}]*)\}}", content, re.DOTALL)
                 if not css_block or "line-height: 1.25;" not in css_block.group(1):
                     fail(errors, f"{relative_path}: {selector} 必须使用契约规定的 1.25 统一行高")
+        if pronunciation_contract.get("similarWordWordAndReadingLayout") == "complete-single-line-non-shrinking":
+            nowrap_requirements = {
+                ".similar-word-title": ("min-width: 0;", "overflow: hidden;", "white-space: nowrap;"),
+                ".similar-word-text": ("flex: 0 0 auto;", "white-space: nowrap;"),
+                ".similar-word-reading": ("flex: 0 0 auto;", "white-space: nowrap;"),
+            }
+            for selector, required_tokens in nowrap_requirements.items():
+                css_block = re.search(rf"{re.escape(selector)}\s*\{{([^}}]*)\}}", content, re.DOTALL)
+                if not css_block or any(token not in css_block.group(1) for token in required_tokens):
+                    fail(errors, f"{relative_path}: {selector} 未保证相近表达词条与读音完整单行且不可收缩")
+        if (
+            pronunciation_contract.get("similarWordShrinkPriority") == "pronunciation-note-before-word-or-reading"
+            and pronunciation_contract.get("similarWordPronunciationNoteOverflow") == "remaining-width-ellipsis"
+        ):
+            note_css = re.search(r"\.similar-word-pronunciation-note\s*\{([^}]*)\}", content, re.DOTALL)
+            note_tokens = (
+                "flex: 1 1 auto;",
+                "min-width: 0;",
+                "overflow: hidden;",
+                "text-overflow: ellipsis;",
+                "white-space: nowrap;",
+            )
+            if not note_css or any(token not in note_css.group(1) for token in note_tokens):
+                fail(errors, f"{relative_path}: 相近表达发音备注未按契约优先收缩并使用省略号")
         reading_markup = '${cleanReading ? `<span class="similar-word-reading"'
         note_markup = '${cleanPronunciationNote ? `<span class="similar-word-pronunciation-note"'
         if reading_markup not in content or note_markup not in content or content.index(reading_markup) > content.index(note_markup):

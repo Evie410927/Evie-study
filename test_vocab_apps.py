@@ -1614,6 +1614,27 @@ class VocabAppTester:
             "相近表达卡片未清洗/转义 pronunciationNote，或备注节点、位置、基线、杏黄色省略样式不正确",
         )
 
+        similar_word_title_shrink_priority = (
+            bool(similar_word_title_css and all(token in similar_word_title_css.group(1) for token in (
+                'min-width: 0;', 'overflow: hidden;', 'white-space: nowrap;',
+            )))
+            and bool(similar_word_text_css and all(token in similar_word_text_css.group(1) for token in (
+                'flex: 0 0 auto;', 'white-space: nowrap;',
+            )))
+            and bool(similar_word_reading_css and all(token in similar_word_reading_css.group(1) for token in (
+                'flex: 0 0 auto;', 'white-space: nowrap;',
+            )))
+            and bool(similar_word_note_css and all(token in similar_word_note_css.group(1) for token in (
+                'flex: 1 1 auto;', 'min-width: 0;', 'overflow: hidden;',
+                'text-overflow: ellipsis;', 'white-space: nowrap;',
+            )))
+        )
+        self.assert_true(
+            similar_word_title_shrink_priority,
+            f"[{lang_name}] 相近表达-词条与读音完整单行且末尾发音备注优先缩短",
+            "相近表达标题未固定词条/读音宽度，或发音备注未承担剩余空间收缩与省略号",
+        )
+
         similar_word_manual_controls = all(token in content for token in (
             'class="similar-panel-add-btn"',
             'class="similar-word-remove-btn"',
@@ -8966,14 +8987,16 @@ class VocabAppTester:
                 const originalSimilar = app.words[similarIndex];
                 const originalReviewList = app.reviewList;
                 const originalReviewIndex = app.currentReviewIndex;
-                const noteText = '“发音”备注 <测试>';
+                const noteText = '“发音”备注 <测试>：这是为了验证末尾备注优先缩短并显示省略号的很长文字';
+                const layoutWord = '거들떠보다';
                 try {
                   const target = JSON.parse(JSON.stringify(originalTarget));
                   const similar = JSON.parse(JSON.stringify(originalSimilar));
                   target.manualSimilarWordIds = [String(similar.id)];
                   target.hiddenSimilarWordIds = [];
                   target.autoSimilarWordIds = [];
-                  similar.reading = '[note-test]';
+                  similar.word = layoutWord;
+                  similar.reading = '[거들떠보다]';
                   similar.pronunciationNote = noteText;
                   app.words[targetIndex] = target;
                   app.words[similarIndex] = similar;
@@ -9010,6 +9033,42 @@ class VocabAppTester:
                     };
                   };
 
+                  const inspectNarrowLayout = host => {
+                    const title = host?.querySelector('.similar-word-title');
+                    const wordText = title?.querySelector('.similar-word-text');
+                    const reading = title?.querySelector('.similar-word-reading');
+                    const note = title?.querySelector('.similar-word-pronunciation-note');
+                    if (!title || !wordText || !reading || !note) return {};
+                    const textLineRects = element => {
+                      const range = document.createRange();
+                      range.selectNodeContents(element);
+                      return Array.from(range.getClientRects());
+                    };
+                    const titleRect = title.getBoundingClientRect();
+                    const wordRect = wordText.getBoundingClientRect();
+                    const readingRect = reading.getBoundingClientRect();
+                    const wordStyle = getComputedStyle(wordText);
+                    const readingStyle = getComputedStyle(reading);
+                    const noteStyle = getComputedStyle(note);
+                    return {
+                      wordSingleLine: textLineRects(wordText).length === 1 && wordStyle.whiteSpace === 'nowrap',
+                      wordFullyVisible: wordText.textContent === layoutWord
+                        && wordText.scrollWidth <= wordText.clientWidth + 1
+                        && wordRect.left >= titleRect.left - 1
+                        && wordRect.right <= titleRect.right + 1,
+                      readingSingleLine: textLineRects(reading).length === 1 && readingStyle.whiteSpace === 'nowrap',
+                      readingFullyVisible: reading.scrollWidth <= reading.clientWidth + 1
+                        && readingRect.left >= titleRect.left - 1
+                        && readingRect.right <= titleRect.right + 1,
+                      fixedWordAndReading: wordStyle.flexShrink === '0' && readingStyle.flexShrink === '0',
+                      noteActuallyShortened: note.clientWidth > 0 && note.scrollWidth > note.clientWidth + 1,
+                      noteUsesEllipsis: noteStyle.flexShrink === '1'
+                        && noteStyle.overflow === 'hidden'
+                        && noteStyle.textOverflow === 'ellipsis'
+                        && noteStyle.whiteSpace === 'nowrap'
+                    };
+                  };
+
                   app.showDetailModal(target.id);
                   const detailInspection = inspectPanel(document.getElementById('detailSimilarBlock'));
 
@@ -9017,6 +9076,13 @@ class VocabAppTester:
                   app.currentReviewIndex = 0;
                   app.renderCurrentCard();
                   const reviewInspection = inspectPanel(document.getElementById('cardBackSimilarBlock'));
+
+                  const narrowProbe = document.createElement('div');
+                  narrowProbe.style.cssText = 'position:fixed;left:-10000px;top:0;width:440px;';
+                  narrowProbe.innerHTML = app.renderSimilarBlockHtml([similar], target);
+                  document.body.appendChild(narrowProbe);
+                  const narrowLayout = inspectNarrowLayout(narrowProbe);
+                  narrowProbe.remove();
 
                   const emptyProbe = document.createElement('div');
                   emptyProbe.innerHTML = app.renderSimilarBlockHtml([{...similar, pronunciationNote:'   '}], target);
@@ -9030,6 +9096,13 @@ class VocabAppTester:
                     reviewBaselineAligned: reviewInspection.baselineAligned,
                     reviewBottomAligned: reviewInspection.bottomAligned,
                     reviewBottomSpread: reviewInspection.bottomSpread,
+                    narrowWordSingleLine: narrowLayout.wordSingleLine,
+                    narrowWordFullyVisible: narrowLayout.wordFullyVisible,
+                    narrowReadingSingleLine: narrowLayout.readingSingleLine,
+                    narrowReadingFullyVisible: narrowLayout.readingFullyVisible,
+                    narrowFixedWordAndReading: narrowLayout.fixedWordAndReading,
+                    narrowNoteActuallyShortened: narrowLayout.noteActuallyShortened,
+                    narrowNoteUsesEllipsis: narrowLayout.noteUsesEllipsis,
                     emptyNoteOmitted
                   };
                 } finally {
@@ -9046,8 +9119,8 @@ class VocabAppTester:
                     value for key, value in similar_pronunciation_note_result.items()
                     if not key.endswith("BottomSpread")
                 )),
-                f"[{lang_name}] 浏览器相近表达-详情与复习在读音右侧安全显示只读发音备注",
-                f"相近表达发音备注的位置、转义、空值或只读展示异常：{similar_pronunciation_note_result}",
+                f"[{lang_name}] 浏览器相近表达-完整词条单行优先且末尾发音备注安全缩短",
+                f"相近表达发音备注的位置、转义、空值、只读展示或窄宽度收缩优先级异常：{similar_pronunciation_note_result}",
             )
 
             similar_manual_crud = driver.execute_script("""

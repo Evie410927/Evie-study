@@ -1993,6 +1993,9 @@ body::-webkit-scrollbar,
   display: flex;
   align-items: baseline;
   gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
 }
 .similar-word-header {
   display: flex;
@@ -2051,7 +2054,9 @@ body::-webkit-scrollbar,
   font-size: 14px;
   font-weight: 700;
   color: var(--text-primary);
+  flex: 0 0 auto;
   line-height: 1.25;
+  white-space: nowrap;
 }
 .similar-word-reading {
   font-size: 11px;
@@ -2059,10 +2064,11 @@ body::-webkit-scrollbar,
   font-weight: 500;
   flex: 0 0 auto;
   line-height: 1.25;
+  white-space: nowrap;
 }
 .similar-word-pronunciation-note {
   display: inline-block;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   color: #f6a96b;
