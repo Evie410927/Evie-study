@@ -477,6 +477,130 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         if token not in content:
             fail(errors, f"{relative_path}: 搜索默认全部与清空恢复契约缺少 {token}")
 
+    required_word_fields_contract = contract["uiContracts"]["requiredWordFields"]
+    default_required_word_fields = ["inputWord", "inputMeaning", "inputPartOfSpeech"]
+    if (
+        required_word_fields_contract.get("fields") != default_required_word_fields
+        or required_word_fields_contract.get("fieldsSemantics")
+        != "default-for-profiles-without-a-wordEditor.requiredFields-override"
+        or required_word_fields_contract.get("profileOverrideProperty") != "wordEditor.requiredFields"
+    ):
+        fail(errors, "质量契约：词条编辑器默认三必填字段及 profile 覆盖路径不完整")
+
+    expected_work_word_editor = {
+        "requiredFields": [],
+        "optionalContentFields": [
+            "word",
+            "reading",
+            "pronunciationNote",
+            "meaning",
+            "enMeaning",
+            "partOfSpeech",
+            "userNote",
+            "tags",
+            "examples",
+            "example",
+            "exampleTrans",
+            "manualSimilarWordIds",
+        ],
+        "allowCompletelyBlankEntry": True,
+        "minimumPartOfSpeechSelections": 0,
+        "emptyPartOfSpeechTagBackfill": False,
+        "manualExamplePairPolicy": "preserve-when-either-example-or-trans-is-non-empty",
+        "manualExampleExcelFormat": "two-positional-lines-preserve-leading-or-trailing-newline",
+        "blankEntryIdentity": "stable-id-only",
+        "allowMultipleBlankWordEntries": True,
+        "blankDisplayText": "（空白词条）",
+        "blankDisplayTextScope": "ui-only-never-persist-search-copy-speech-export-or-cloud-sync",
+        "blankReviewFallback": "recognition",
+        "emptyValueMutation": "intentional-field-update-with-field-timestamp-and-pending-cloud-sync",
+        "excelRoundTripIdentity": "hidden-stable-id-required-when-word-is-empty",
+        "jsonBackupIdentity": "stable-id-preserves-blank-entry",
+        "systemManagedFields": [
+            "id",
+            "mastered",
+            "rating",
+            "createdAt",
+            "updatedAt",
+            "fieldUpdatedAt",
+        ],
+    }
+    word_editor_profile = language_profile.get("wordEditor")
+    if language_code == "work":
+        if word_editor_profile != expected_work_word_editor:
+            fail(errors, f"{relative_path}: WORK wordEditor profile 必须与全字段可空、单侧例句和稳定 ID 契约精确一致")
+        expected_required_word_fields: list[str] = []
+    else:
+        if word_editor_profile not in (None, {}):
+            fail(errors, f"{relative_path}: KR/JP/EN 不得继承 WORK 的全字段可空特例")
+        expected_required_word_fields = default_required_word_fields
+
+    word_form_match = re.search(r'<form id="wordForm"([^>]*)>(.*?)</form>', content, re.DOTALL)
+    word_form_attributes = word_form_match.group(1) if word_form_match else ""
+    word_form_markup = word_form_match.group(2) if word_form_match else ""
+    if not word_form_match:
+        fail(errors, f"{relative_path}: 缺少 #wordForm")
+    editor_control_ids = [
+        "inputWord",
+        "inputReading",
+        "inputPronunciationNote",
+        "inputMeaning",
+        "inputUserNote",
+        "inputPartOfSpeech",
+    ]
+    if secondary_input_id:
+        editor_control_ids.append(str(secondary_input_id))
+    for control_id in editor_control_ids:
+        control = parser.elements_by_id.get(control_id)
+        if control is None:
+            fail(errors, f"{relative_path}: 词条编辑器缺少 #{control_id}")
+            continue
+        has_required_attribute = "required" in control["attrs"]
+        if has_required_attribute != (control_id in expected_required_word_fields):
+            fail(errors, f"{relative_path}: #{control_id} 的 required 属性不符合当前语言 profile")
+
+    required_group_count = word_form_markup.count('class="form-group required-field"')
+    required_badge_count = word_form_markup.count('class="required-badge">必填</span>')
+    if required_group_count != len(expected_required_word_fields) or required_badge_count != len(expected_required_word_fields):
+        fail(errors, f"{relative_path}: 必填分组/胶囊数量与 profile.requiredFields 不一致")
+    has_novalidate = "novalidate" in word_form_attributes.split()
+    if has_novalidate != (language_code == "work"):
+        fail(errors, f"{relative_path}: 仅 WORK 的全字段可空表单应声明 novalidate")
+    for control_id in expected_required_word_fields:
+        required_markup = re.search(
+            rf'<div[^>]*class="[^"]*\brequired-field\b[^"]*"[^>]*>\s*'
+            rf'<label[^>]*for="{re.escape(control_id)}"[^>]*>[^<]*\*[^<]*'
+            rf'<span class="required-badge">必填</span>',
+            word_form_markup,
+            re.DOTALL,
+        )
+        if not required_markup:
+            fail(errors, f"{relative_path}: #{control_id} 缺少必填分组、星号或必填胶囊")
+
+    add_example_match = re.search(
+        r'addExamplePairRow\(pair = null, focusNewRow = true\)\s*\{(.*?)\n\s*autoResizeExamplePairInput\(',
+        content,
+        re.DOTALL,
+    )
+    add_example_source = add_example_match.group(1) if add_example_match else ""
+    if not add_example_match:
+        fail(errors, f"{relative_path}: 无法定位动态例句输入行")
+    elif language_code == "work":
+        if re.search(r'<textarea[^>]*\srequired(?:\s|=|>)', add_example_source):
+            fail(errors, f"{relative_path}: WORK 手工例句两侧不得带 HTML required")
+    elif len(re.findall(r'<textarea[^>]*\srequired(?:\s|=|>)', add_example_source)) != 2:
+        fail(errors, f"{relative_path}: KR/JP/EN 新增的手工例句仍须保持原文和译文成对必填")
+
+    part_of_speech_contract = contract["uiContracts"]["wordEditorPartOfSpeechDropdown"]
+    if (
+        part_of_speech_contract.get("minimumSelections") != 1
+        or part_of_speech_contract.get("minimumSelectionsSemantics")
+        != "default-for-profiles-without-a-wordEditor.minimumPartOfSpeechSelections-override"
+        or part_of_speech_contract.get("profileOverrideProperty")
+        != "wordEditor.minimumPartOfSpeechSelections"
+    ):
+        fail(errors, "质量契约：词性默认至少一项及 WORK profile 零项覆盖路径不完整")
+
     word_editor_save_contract = contract["uiContracts"]["wordEditorSave"]
     save_button = parser.elements_by_id.get(word_editor_save_contract["buttonId"])
     if save_button is None:
@@ -522,6 +646,138 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
     for token in required_direct_save_tokens:
         if token not in content:
             fail(errors, f"{relative_path}: 词条编辑首次交互直接保存契约缺少 {token}")
+
+    save_word_match = re.search(
+        r'async saveWordFromForm\(draftOverride = null\)\s*\{(.*?)\n\s*toggleMastered\(',
+        content,
+        re.DOTALL,
+    )
+    save_word_source = save_word_match.group(1) if save_word_match else ""
+    if not save_word_match:
+        fail(errors, f"{relative_path}: 无法定位词条编辑保存实现")
+    elif language_code == "work":
+        forbidden_work_save_tokens = (
+            "if (!wordText || !meaning || !partOfSpeech)",
+            "collectedExamplePairs.some(pair => Boolean(pair.example) !== Boolean(pair.trans))",
+            "const examplePairs = collectedExamplePairs.filter(pair => pair.example && pair.trans)",
+            "每条例句都需要同时填写韩语原句与中文翻译",
+        )
+        for token in forbidden_work_save_tokens:
+            if token in save_word_source:
+                fail(errors, f"{relative_path}: WORK 全字段可空保存仍残留旧拦截 {token}")
+        required_work_save_tokens = (
+            "const examplePairs = collectedExamplePairs.filter(pair => pair.example || pair.trans);",
+            "id: 'work_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4)",
+            "word: wordText,",
+            "partOfSpeech,",
+            "example,",
+            "exampleTrans,",
+            "examples,",
+        )
+        for token in required_work_save_tokens:
+            if token not in save_word_source:
+                fail(errors, f"{relative_path}: WORK 空白稳定 ID 或单侧例句保存缺少 {token}")
+    else:
+        required_paired_save_tokens = (
+            "if (!wordText || !meaning || !partOfSpeech)",
+            "collectedExamplePairs.some(pair => Boolean(pair.example) !== Boolean(pair.trans))",
+            "const examplePairs = collectedExamplePairs.filter(pair => pair.example && pair.trans)",
+        )
+        for token in required_paired_save_tokens:
+            if token not in save_word_source:
+                fail(errors, f"{relative_path}: KR/JP/EN 三必填或成对例句保存拦截缺少 {token}")
+
+    if language_code == "work":
+        work_optional_ui_tokens = (
+            "getWordDisplayText(word) {",
+            "return value || '（空白词条）';",
+            '<span class="word-text">${this.escapeHtml(this.getWordDisplayText(w))}</span>',
+            "if (detailWord) detailWord.textContent = this.getWordDisplayText(word);",
+            "setText('cardFrontWord', this.getWordDisplayText(word));",
+            "if (!String(word?.word || '').trim()) return 'recognition';",
+            "{ key: 'word', title: '单词', width: 24, value: word => String(word?.word || '').trim() }",
+            "speakWord('${this.escapeHtml(w.word)}')",
+        )
+        for token in work_optional_ui_tokens:
+            if token not in content:
+                fail(errors, f"{relative_path}: WORK 空白词条 UI-only 标题或空卡复习回退缺少 {token}")
+        if "word: this.getWordDisplayText" in content or "word = this.getWordDisplayText" in content:
+            fail(errors, f"{relative_path}: UI 空白标题不得写回 word 数据字段")
+
+        taxonomy_match = re.search(
+            r'normalizeWordTaxonomy\(word\)\s*\{(.*?)\n\s*refreshPronunciationNoteTagViews\(',
+            content,
+            re.DOTALL,
+        )
+        taxonomy_source = taxonomy_match.group(1) if taxonomy_match else ""
+        if not taxonomy_match:
+            fail(errors, f"{relative_path}: 无法定位 WORK 词性/Tag 归一化")
+        else:
+            for token in (
+                "const partOfSpeechValues = existingPartOfSpeechValues;",
+                "const customTagSource = sourceTags;",
+            ):
+                if token not in taxonomy_source:
+                    fail(errors, f"{relative_path}: WORK 空词性必须保留为空且 Tag 不得回填为词性，缺少 {token}")
+            if "sourceTags.slice(0, 1)" in taxonomy_source:
+                fail(errors, f"{relative_path}: WORK 仍会把首个 Tag 提升为空词条的词性")
+
+        excel_export_match = re.search(
+            r'getExcelExportColumnDefinitions\(\)\s*\{(.*?)\n\s*getExcelColumnName\(',
+            content,
+            re.DOTALL,
+        )
+        excel_export_source = excel_export_match.group(1) if excel_export_match else ""
+        excel_import_match = re.search(
+            r'prepareVocabularyExcelImport\(rows\)\s*\{(.*?)\n\s*async importVocabularyExcelFile\(',
+            content,
+            re.DOTALL,
+        )
+        excel_import_source = excel_import_match.group(1) if excel_import_match else ""
+        work_excel_tokens = (
+            "return example || trans ? `${example}\\n${trans}` : '';",
+            "return { targetId, excelRow: item.excelRow, values, hasStableId: Boolean(stableId) };",
+            "if (!word && !instruction.hasStableId)",
+            "target.word = word;",
+            "target.partOfSpeech = partOfSpeech;",
+            "target.meaning = value.trim();",
+            "if (existingPairs.length) existingPairs[0] = { example, trans };",
+            "target.example = existingPairs.map(pair => pair.example).join('\\n');",
+            "target.exampleTrans = existingPairs.map(pair => pair.trans).join('\\n');",
+        )
+        if not excel_export_match or not excel_import_match:
+            fail(errors, f"{relative_path}: 无法定位 WORK Excel 导入导出实现")
+        else:
+            for token in work_excel_tokens[:1]:
+                if token not in excel_export_source:
+                    fail(errors, f"{relative_path}: WORK Excel 单侧例句导出未保留两行位置")
+            for token in work_excel_tokens[1:]:
+                if token not in excel_import_source:
+                    fail(errors, f"{relative_path}: WORK Excel 稳定 ID 清空或单侧例句回导缺少 {token}")
+            for forbidden_token in (
+                "行的词性不能为空",
+                "行的中文释义不能为空",
+                "行的例句必须同时包含原句和中文翻译",
+            ):
+                if forbidden_token in excel_import_source:
+                    fail(errors, f"{relative_path}: WORK Excel 稳定 ID 回导仍拒绝清空或单侧例句")
+
+        import_json_match = re.search(r'importJSON\(event\)\s*\{(.*?)\n\s*loadSampleData\(', content, re.DOTALL)
+        import_json_source = import_json_match.group(1) if import_json_match else ""
+        required_json_tokens = (
+            "const requestedId = String(item.id || '').trim();",
+            "if (requestedId && this.words.some(word => String(word?.id || '') === requestedId)) return;",
+            "while (!stableId || this.words.some(word => String(word?.id || '') === stableId))",
+            "word: String(item.word ?? ''),",
+            "meaning: String(item.meaning ?? ''),",
+            ".filter(pair => pair.example || pair.trans)",
+        )
+        if not import_json_match:
+            fail(errors, f"{relative_path}: 无法定位 WORK JSON 备份回导")
+        else:
+            for token in required_json_tokens:
+                if token not in import_json_source:
+                    fail(errors, f"{relative_path}: WORK JSON 空白词条稳定 ID 回导缺少 {token}")
 
     ocr_contract = contract["uiContracts"]["wordEditorExampleImageOcr"]
     if ocr_contract.get("lineAccuracyRefinement") != "mixed-language-layout-detection-then-source-and-chinese-single-line-and-raw-line-standalone-line-image-consensus-vote":

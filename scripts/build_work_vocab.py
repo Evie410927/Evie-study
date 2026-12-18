@@ -40,6 +40,13 @@ def replace_required(source: str, old: str, new: str, minimum: int = 1) -> str:
     return source.replace(old, new)
 
 
+def replace_exact(source: str, old: str, new: str, expected: int = 1) -> str:
+    count = source.count(old)
+    if count != expected:
+        raise ValueError(f"Expected exactly {expected} occurrence(s) of {old!r}, found {count}")
+    return source.replace(old, new)
+
+
 def regex_replace_required(source: str, pattern: str, replacement: str, minimum: int = 1) -> str:
     result, count = re.subn(pattern, replacement, source)
     if count < minimum:
@@ -363,6 +370,443 @@ def render_static_seed_cards(entries: list[dict[str, Any]]) -> str:
     return "\n".join(cards)
 
 
+def apply_work_optional_field_contract(source: str) -> str:
+    """Apply WORK-only sparse-card behavior without weakening the JP baseline."""
+
+    # WORK is the only profile whose manual editor permits every user-facing
+    # field to be empty. Keep native validation disabled as well as removing
+    # required decorations, so pointer, keyboard, and scripted saves agree.
+    source = replace_exact(source, '<form id="wordForm">', '<form id="wordForm" novalidate>')
+    source = replace_exact(
+        source,
+        'class="form-group required-field"',
+        'class="form-group"',
+        expected=3,
+    )
+    form_markup_replacements = (
+        (
+            '<label class="form-label" for="inputWord">韩语 IT 术语 / 词组 * <span class="required-badge">必填</span></label>',
+            '<label class="form-label" for="inputWord">韩语 IT 术语 / 词组</label>',
+        ),
+        (
+            '<label class="form-label" for="inputMeaning">中文释义 * <span class="required-badge">必填</span></label>',
+            '<label class="form-label" for="inputMeaning">中文释义</label>',
+        ),
+        (
+            '<label class="form-label" for="inputPartOfSpeech">单词词性 *（可多选） <span class="required-badge">必填</span></label>',
+            '<label class="form-label" for="inputPartOfSpeech">单词词性（可多选）</label>',
+        ),
+        (
+            'id="inputWord" class="form-input" placeholder="如：샤드 / 스레드 피닝 / 헬스 체크" required>',
+            'id="inputWord" class="form-input" placeholder="如：샤드 / 스레드 피닝 / 헬스 체크">',
+        ),
+        (
+            'id="inputMeaning" class="form-input" placeholder="如：分片；线程固定；健康检查" required>',
+            'id="inputMeaning" class="form-input" placeholder="如：分片；线程固定；健康检查">',
+        ),
+        (
+            'onblur="setTimeout(() => { if(window.app) window.app.closePartOfSpeechOptions(); }, 120)" required>',
+            'onblur="setTimeout(() => { if(window.app) window.app.closePartOfSpeechOptions(); }, 120)">',
+        ),
+        (
+            '<textarea class="form-input example-pair-input example-source-input" rows="1" autocomplete="off" required></textarea>',
+            '<textarea class="form-input example-pair-input example-source-input" rows="1" autocomplete="off"></textarea>',
+        ),
+        (
+            '<textarea class="form-input example-pair-input example-translation-input" rows="1" autocomplete="off" required></textarea>',
+            '<textarea class="form-input example-pair-input example-translation-input" rows="1" autocomplete="off"></textarea>',
+        ),
+    )
+    for old, new in form_markup_replacements:
+        source = replace_exact(source, old, new)
+
+    source = replace_exact(
+        source,
+        """    if (!wordText || !meaning || !partOfSpeech) {
+      this.showToast('请填写韩语术语、词性与释义');
+      return false;
+    }
+
+""",
+        "",
+    )
+    source = replace_exact(
+        source,
+        """    if (collectedExamplePairs.some(pair => Boolean(pair.example) !== Boolean(pair.trans))) {
+      this.showToast('每条例句都需要同时填写韩语原句与中文翻译');
+      return false;
+    }
+    const examplePairs = collectedExamplePairs.filter(pair => pair.example && pair.trans);""",
+        """    const examplePairs = collectedExamplePairs.filter(pair => pair.example || pair.trans);""",
+    )
+
+    # Empty part-of-speech is a stable WORK value, not a signal to migrate the
+    # first custom tag into partOfSpeech. Apply the same rule to fail-safe data.
+    source = replace_exact(
+        source,
+        "const partOfSpeechValues = existingPartOfSpeechValues.length ? existingPartOfSpeechValues : sourceTags.slice(0, 1);",
+        "const partOfSpeechValues = existingPartOfSpeechValues;",
+    )
+    source = replace_exact(
+        source,
+        "const customTagSource = existingPartOfSpeechValues.length ? sourceTags : sourceTags.slice(1);",
+        "const customTagSource = sourceTags;",
+    )
+    source = replace_exact(
+        source,
+        "var partOfSpeechValues = existingPartOfSpeechValues.length ? Array.from(new Set(existingPartOfSpeechValues)) : sourceTags.slice(0, 1);",
+        "var partOfSpeechValues = Array.from(new Set(existingPartOfSpeechValues));",
+    )
+    source = replace_exact(
+        source,
+        "var customTags = existingPartOfSpeechValues.length ? sourceTags : sourceTags.slice(1);",
+        "var customTags = sourceTags;",
+    )
+
+    # Structured examples already preserve empty sides. Legacy parallel text
+    # fields must retain row indexes too, otherwise translation-only rows shift.
+    source = replace_exact(
+        source,
+        r"""    let exLines = rawEx.split(/\n+/).map(s => s.trim()).filter(Boolean);
+    let trLines = rawTr.split(/\n+/).map(s => s.trim()).filter(Boolean);
+
+    // 3. 智能翻译对齐：如果例句切出了多行，而翻译未换行只有 1 行但包含句号 '。'
+    if (exLines.length > 1 && trLines.length === 1) {
+      let splitTr = trLines[0].split(/(?<=。)/).map(s => s.trim()).filter(Boolean);
+      if (splitTr.length === exLines.length) {
+        trLines = splitTr;
+      }
+    }
+
+    return exLines.map((ex, idx) => ({
+      example: ex,
+      trans: trLines[idx] || ''
+    }));""",
+        r"""    let exLines = rawEx.split(/\n/).map(s => s.trim());
+    let trLines = rawTr.split(/\n/).map(s => s.trim());
+
+    // 3. 智能翻译对齐：如果例句切出了多行，而翻译未换行只有 1 行但包含句号 '。'
+    if (exLines.length > 1 && trLines.length === 1) {
+      let splitTr = trLines[0].split(/(?<=。)/).map(s => s.trim()).filter(Boolean);
+      if (splitTr.length === exLines.length) {
+        trLines = splitTr;
+      }
+    }
+
+    const rowCount = Math.max(exLines.length, trLines.length);
+    return Array.from({ length: rowCount }, (_, idx) => ({
+      example: exLines[idx] || '',
+      trans: trLines[idx] || ''
+    })).filter(pair => pair.example || pair.trans);""",
+    )
+    source = replace_exact(
+        source,
+        "parsed.map(item => item.example).filter(Boolean).join('\\n')",
+        "parsed.map(item => item.example).join('\\n')",
+        expected=2,
+    )
+    source = replace_exact(
+        source,
+        "parsed.map(item => item.trans).filter(Boolean).join('\\n')",
+        "parsed.map(item => item.trans).join('\\n')",
+        expected=2,
+    )
+
+    source = replace_exact(
+        source,
+        """      const exampleHtml = firstEx && firstEx.example ? `
+        <div class="word-example-preview">
+          <div class="ex-preview-text">${this.escapeHtml(firstEx.example)}</div>
+          ${firstEx.trans ? `<div class="ex-preview-trans">${this.escapeHtml(firstEx.trans)}</div>` : ''}
+        </div>
+      ` : '';""",
+        """      const exampleHtml = firstEx && (firstEx.example || firstEx.trans) ? `
+        <div class="word-example-preview">
+          ${firstEx.example ? `<div class="ex-preview-text">${this.escapeHtml(firstEx.example)}</div>` : ''}
+          ${firstEx.trans ? `<div class="ex-preview-trans">${this.escapeHtml(firstEx.trans)}</div>` : ''}
+        </div>
+      ` : '';""",
+    )
+
+    # Empty words remain empty in data. A display-only label keeps such cards
+    # editable and distinguishable without leaking into search/export/sync.
+    source = replace_exact(
+        source,
+        """  renderPartOfSpeechLabel(word) {""",
+        """  getWordDisplayText(word) {
+    const value = String(word?.word || '').trim();
+    return value || '（空白词条）';
+  }
+
+  renderPartOfSpeechLabel(word) {""",
+    )
+    source = replace_exact(
+        source,
+        "this.escapeHtml(word.word)",
+        "this.escapeHtml(this.getWordDisplayText(word))",
+        expected=6,
+    )
+    display_replacements = (
+        (
+            'aria-label="${this.escapeHtml(w.word)}，可直接拖动排序"',
+            'aria-label="${this.escapeHtml(this.getWordDisplayText(w))}，可直接拖动排序"',
+        ),
+        (
+            'aria-label="从当前词的相近表达中删除 ${this.escapeHtml(w.word)}"',
+            'aria-label="从当前词的相近表达中删除 ${this.escapeHtml(this.getWordDisplayText(w))}"',
+        ),
+        (
+            '<span class="similar-word-text" style="font-size:15px; font-weight:700; color:var(--text-primary);">${this.escapeHtml(w.word)}</span>',
+            '<span class="similar-word-text" style="font-size:15px; font-weight:700; color:var(--text-primary);">${this.escapeHtml(this.getWordDisplayText(w))}</span>',
+        ),
+        (
+            '<span class="word-text">${this.escapeHtml(w.word)}</span>',
+            '<span class="word-text">${this.escapeHtml(this.getWordDisplayText(w))}</span>',
+        ),
+        (
+            "    document.getElementById('detailWord').textContent = word.word;",
+            "    const detailWord = document.getElementById('detailWord');\n    if (detailWord) detailWord.textContent = this.getWordDisplayText(word);",
+        ),
+        (
+            "      setText('cardFrontWord', word.word);",
+            "      setText('cardFrontWord', this.getWordDisplayText(word));",
+        ),
+        (
+            "    setText('cardBackAnswerWord', word.word || '');",
+            "    setText('cardBackAnswerWord', this.getWordDisplayText(word));",
+        ),
+    )
+    for old, new in display_replacements:
+        source = replace_exact(source, old, new)
+
+    source = replace_exact(
+        source,
+        """  resolveReviewQuestionMode(word) {
+    const mixedModes = ['recognition', 'meaning-input', 'example-cloze'];
+    let mode = this.reviewQuestionMode === 'mixed'
+      ? mixedModes[this.currentReviewIndex % mixedModes.length]
+      : this.reviewQuestionMode;
+    if (mode === 'example-cloze' && !this.getReviewCloze(word)) mode = 'meaning-input';
+    return mode;
+  }""",
+        """  resolveReviewQuestionMode(word) {
+    if (!String(word?.word || '').trim()) return 'recognition';
+    const mixedModes = ['recognition', 'meaning-input', 'example-cloze'];
+    let mode = this.reviewQuestionMode === 'mixed'
+      ? mixedModes[this.currentReviewIndex % mixedModes.length]
+      : this.reviewQuestionMode;
+    if (mode === 'example-cloze' && !this.getReviewCloze(word)) mode = 'meaning-input';
+    if (mode === 'meaning-input' && !String(word?.meaning || '').trim()) mode = 'recognition';
+    return mode;
+  }""",
+    )
+    source = replace_exact(
+        source,
+        """  speakWord(text) {
+    if (!('speechSynthesis' in window)) {
+      this.showToast('当前浏览器不支持语音');
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = 'ko-KR';
+    utterance.rate = 0.88;
+    window.speechSynthesis.speak(utterance);
+  }""",
+        """  speakWord(text) {
+    const speechText = String(text || '').trim();
+    if (!speechText) {
+      this.showToast('⚠️ 当前词条没有可朗读内容');
+      return false;
+    }
+    if (!('speechSynthesis' in window)) {
+      this.showToast('当前浏览器不支持语音');
+      return false;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(speechText);
+    utterance.lang = 'ko-KR';
+    utterance.rate = 0.88;
+    window.speechSynthesis.speak(utterance);
+    return true;
+  }""",
+    )
+
+    # The Excel first-example cell always reserves source and translation lines
+    # when either side exists. Leading/trailing newlines encode a blank side.
+    source = replace_exact(
+        source,
+        """        const firstExample = this.getParsedExamples(word)[0] || { example: '', trans: '' };
+        return [String(firstExample.example || '').trim(), String(firstExample.trans || '').trim()].filter(Boolean).join('\\n');""",
+        """        const firstExample = this.getParsedExamples(word)[0] || { example: '', trans: '' };
+        const example = String(firstExample.example || '').trim();
+        const trans = String(firstExample.trans || '').trim();
+        return example || trans ? `${example}\\n${trans}` : '';""",
+    )
+
+    # Stable IDs make empty visible Excel fields safe. Legacy files without the
+    # hidden ID must still provide a non-empty word to locate an existing card.
+    source = replace_exact(
+        source,
+        """      } else {
+        const matches = currentByWord.get(visibleWord) || [];
+        if (matches.length !== 1) throw new Error(`第 ${item.excelRow} 行无法按单词唯一匹配现有词条`);
+        targetId = String(matches[0].id);
+      }""",
+        """      } else {
+        if (!visibleWord) throw new Error(`第 ${item.excelRow} 行的单词不能为空：旧版文件没有稳定词条标识，无法安全定位`);
+        const matches = currentByWord.get(visibleWord) || [];
+        if (matches.length !== 1) throw new Error(`第 ${item.excelRow} 行无法按单词唯一匹配现有词条`);
+        targetId = String(matches[0].id);
+      }""",
+    )
+    source = replace_exact(
+        source,
+        "return { targetId, excelRow: item.excelRow, values };",
+        "return { targetId, excelRow: item.excelRow, values, hasStableId: Boolean(stableId) };",
+    )
+    source = replace_exact(
+        source,
+        """        if (key === 'word') {
+          const word = value.trim();
+          if (!word) throw new Error(`第 ${instruction.excelRow} 行的单词不能为空`);
+          target.word = word;
+        } else if (key === 'partOfSpeech') {
+          const partOfSpeech = this.formatPartOfSpeechValues(value);
+          if (!partOfSpeech) throw new Error(`第 ${instruction.excelRow} 行的词性不能为空`);
+          target.partOfSpeech = partOfSpeech;
+          const partOfSpeechKeys = new Set(this.getPartOfSpeechValues(partOfSpeech).map(item => item.toLowerCase()));
+          target.tags = Array.isArray(target.tags) ? target.tags.filter(tag => !partOfSpeechKeys.has(this.normalizeTaxonomyText(tag).toLowerCase())) : [];
+        } else if (key === 'meaning') {
+          const meaning = value.trim();
+          if (!meaning) throw new Error(`第 ${instruction.excelRow} 行的中文释义不能为空`);
+          target.meaning = meaning;""",
+        """        if (key === 'word') {
+          const word = value.trim();
+          if (!word && !instruction.hasStableId) throw new Error(`第 ${instruction.excelRow} 行的单词不能为空：旧版文件没有稳定词条标识，无法安全定位`);
+          target.word = word;
+        } else if (key === 'partOfSpeech') {
+          const partOfSpeech = this.formatPartOfSpeechValues(value);
+          target.partOfSpeech = partOfSpeech;
+          const partOfSpeechKeys = new Set(this.getPartOfSpeechValues(partOfSpeech).map(item => item.toLowerCase()));
+          target.tags = Array.isArray(target.tags) ? target.tags.filter(tag => !partOfSpeechKeys.has(this.normalizeTaxonomyText(tag).toLowerCase())) : [];
+        } else if (key === 'meaning') {
+          target.meaning = value.trim();""",
+    )
+    source = replace_exact(
+        source,
+        """            const lines = value.split('\\n');
+            const example = String(lines.shift() || '').trim();
+            const trans = lines.join('\\n').trim();
+            if (!example || !trans) throw new Error(`第 ${instruction.excelRow} 行的例句必须同时包含原句和中文翻译`);
+            if (existingPairs.length) existingPairs[0] = { example, trans };""",
+        """            const lines = value.split('\\n');
+            const example = String(lines.shift() || '').trim();
+            const trans = lines.join('\\n').trim();
+            if (existingPairs.length) existingPairs[0] = { example, trans };""",
+    )
+
+    # JSON backups use IDs as their only identity. Sparse and completely empty
+    # cards are valid; records without an ID receive a collision-checked one.
+    source = replace_exact(
+        source,
+        """          imported.forEach(item => {
+            if (item.word && item.meaning) {
+              if (!this.words.some(w => w.id === item.id || (w.word === item.word && w.meaning === item.meaning))) {
+                this.words.unshift({
+                  ...item,
+                  id: item.id || ('work_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4))
+                });
+                count++;
+              }
+            }
+          });""",
+        """          imported.forEach(item => {
+            if (!item || typeof item !== 'object' || Array.isArray(item)) return;
+            const requestedId = String(item.id || '').trim();
+            if (requestedId && this.words.some(word => String(word?.id || '') === requestedId)) return;
+            let stableId = requestedId;
+            while (!stableId || this.words.some(word => String(word?.id || '') === stableId)) {
+              stableId = 'work_' + Date.now() + '_import_' + Math.random().toString(36).slice(2, 8);
+            }
+            const examples = Array.isArray(item.examples) ? item.examples.map(pair => ({
+              example: String(pair?.example ?? pair?.kr ?? pair?.korean ?? ''),
+              trans: String(pair?.trans ?? pair?.cn ?? pair?.chinese ?? pair?.meaning ?? '')
+            })).filter(pair => pair.example || pair.trans) : [];
+            this.words.unshift({
+              ...item,
+              id: stableId,
+              word: String(item.word ?? ''),
+              reading: String(item.reading ?? ''),
+              pronunciationNote: String(item.pronunciationNote ?? ''),
+              meaning: String(item.meaning ?? ''),
+              enMeaning: String(item.enMeaning ?? ''),
+              partOfSpeech: String(item.partOfSpeech ?? ''),
+              userNote: String(item.userNote ?? ''),
+              notes: String(item.notes ?? ''),
+              example: String(item.example ?? ''),
+              exampleTrans: String(item.exampleTrans ?? ''),
+              examples,
+              tags: Array.isArray(item.tags) ? item.tags.map(tag => String(tag || '')).filter(Boolean) : [],
+              manualSimilarWordIds: Array.isArray(item.manualSimilarWordIds) ? item.manualSimilarWordIds.map(String) : [],
+              hiddenSimilarWordIds: Array.isArray(item.hiddenSimilarWordIds) ? item.hiddenSimilarWordIds.map(String) : [],
+              autoSimilarWordIds: []
+            });
+            count++;
+          });""",
+    )
+
+    form_start = source.index('<form id="wordForm" novalidate>')
+    form_end = source.index('</form>', form_start)
+    form_markup = source[form_start:form_end]
+    if 'required-field' in form_markup or 'required-badge' in form_markup:
+        raise ValueError("WORK word form still contains required decorations")
+    if re.search(r"\srequired(?:\s|>)", form_markup):
+        raise ValueError("WORK word form still contains a native required attribute")
+
+    required_tokens = (
+        '<form id="wordForm" novalidate>',
+        'const examplePairs = collectedExamplePairs.filter(pair => pair.example || pair.trans);',
+        "const partOfSpeechValues = existingPartOfSpeechValues;",
+        "var customTags = sourceTags;",
+        "getWordDisplayText(word) {",
+        "return value || '（空白词条）';",
+        "if (!String(word?.word || '').trim()) return 'recognition';",
+        "const speechText = String(text || '').trim();",
+        "return example || trans ? `${example}\\n${trans}` : '';",
+        "hasStableId: Boolean(stableId)",
+        "if (!word && !instruction.hasStableId)",
+        "if (!visibleWord) throw new Error(`第 ${item.excelRow} 行的单词不能为空：旧版文件没有稳定词条标识，无法安全定位`);",
+        "const requestedId = String(item.id || '').trim();",
+        "id: stableId,",
+        "parsed.map(item => item.example).join('\\n')",
+        "firstEx && (firstEx.example || firstEx.trans)",
+    )
+    missing = [token for token in required_tokens if token not in source]
+    if missing:
+        raise ValueError(f"WORK optional-field transform is missing required tokens: {missing}")
+
+    forbidden_tokens = (
+        'class="form-group required-field"',
+        'class="required-badge">必填</span>',
+        'collectedExamplePairs.some(pair => Boolean(pair.example) !== Boolean(pair.trans))',
+        'collectedExamplePairs.filter(pair => pair.example && pair.trans)',
+        'sourceTags.slice(0, 1)',
+        'sourceTags.slice(1)',
+        "parsed.map(item => item.example).filter(Boolean).join('\\n')",
+        "parsed.map(item => item.trans).filter(Boolean).join('\\n')",
+        'if (item.word && item.meaning)',
+        "if (!partOfSpeech) throw new Error(`第 ${instruction.excelRow} 行的词性不能为空`);",
+        "if (!meaning) throw new Error(`第 ${instruction.excelRow} 行的中文释义不能为空`);",
+        'firstEx && firstEx.example ? `',
+    )
+    leftovers = [token for token in forbidden_tokens if token in source]
+    if leftovers:
+        raise ValueError(f"WORK optional-field transform retained forbidden tokens: {leftovers}")
+
+    return source
+
+
 def inject_built_in_data(source: str, entries: list[dict[str, Any]]) -> str:
     migration_fragments = (
         "const stableIdOnlySeedMigration = samples.some(item => item && item.sourceKind === 'userSpreadsheetImport');",
@@ -568,6 +1012,8 @@ def main() -> None:
         "item.example || item.kr || item.kr || item.korean || item.japanese || ''",
         "item.example || item.kr || item.korean || ''",
     )
+
+    source = apply_work_optional_field_contract(source)
 
     repair_start = source.index("window.WORK_CONTENT_REPAIRS = Object.freeze({")
     repair_end = source.index("function applyWorkContentRepairs", repair_start)

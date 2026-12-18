@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contractVersion": "2026-12-18.3",
+  "contractVersion": "2026-12-18.4",
   "authority": {
     "qualityContract": "config/quality-contract.json",
     "architecture": "docs/architecture.md",
@@ -30,7 +30,8 @@
       "docs/decisions/ADR-023-example-image-ocr.md",
       "docs/decisions/ADR-024-english-vocabulary-app.md",
       "docs/decisions/ADR-025-work-it-vocabulary-app.md",
-      "docs/decisions/ADR-026-work-spreadsheet-seed-import.md"
+      "docs/decisions/ADR-026-work-spreadsheet-seed-import.md",
+      "docs/decisions/ADR-027-work-all-fields-optional.md"
     ]
   },
   "mirroredApps": [
@@ -125,6 +126,44 @@
       "appTitle": "卡欧每天学WORK💪",
       "builtInWordCount": 2732,
       "intentionalEmpty": false,
+      "wordEditor": {
+        "requiredFields": [],
+        "optionalContentFields": [
+          "word",
+          "reading",
+          "pronunciationNote",
+          "meaning",
+          "enMeaning",
+          "partOfSpeech",
+          "userNote",
+          "tags",
+          "examples",
+          "example",
+          "exampleTrans",
+          "manualSimilarWordIds"
+        ],
+        "allowCompletelyBlankEntry": true,
+        "minimumPartOfSpeechSelections": 0,
+        "emptyPartOfSpeechTagBackfill": false,
+        "manualExamplePairPolicy": "preserve-when-either-example-or-trans-is-non-empty",
+        "manualExampleExcelFormat": "two-positional-lines-preserve-leading-or-trailing-newline",
+        "blankEntryIdentity": "stable-id-only",
+        "allowMultipleBlankWordEntries": true,
+        "blankDisplayText": "（空白词条）",
+        "blankDisplayTextScope": "ui-only-never-persist-search-copy-speech-export-or-cloud-sync",
+        "blankReviewFallback": "recognition",
+        "emptyValueMutation": "intentional-field-update-with-field-timestamp-and-pending-cloud-sync",
+        "excelRoundTripIdentity": "hidden-stable-id-required-when-word-is-empty",
+        "jsonBackupIdentity": "stable-id-preserves-blank-entry",
+        "systemManagedFields": [
+          "id",
+          "mastered",
+          "rating",
+          "createdAt",
+          "updatedAt",
+          "fieldUpdatedAt"
+        ]
+      },
       "seedImport": {
         "sourceKind": "userSpreadsheetImport",
         "dataFile": "data/work_vocab_seed.json",
@@ -176,7 +215,8 @@
     "storage and cloud language keys",
     "JP and EN krMeaning field and badge",
     "WORK enMeaning field and badge",
-    "profile-declared built-in vocabulary source and sparse user-spreadsheet seed fields"
+    "profile-declared built-in vocabulary source and sparse user-spreadsheet seed fields",
+    "WORK word editor allows every user content field and either side of a manual example to be empty"
   ],
   "uiContracts": {
     "pagination": {
@@ -358,6 +398,8 @@
         "inputMeaning",
         "inputPartOfSpeech"
       ],
+      "fieldsSemantics": "default-for-profiles-without-a-wordEditor.requiredFields-override",
+      "profileOverrideProperty": "wordEditor.requiredFields",
       "groupClass": "required-field",
       "labelIndicator": "required-badge",
       "labelText": "必填",
@@ -461,6 +503,8 @@
       "canonicalDelimiter": "、",
       "legacySingleValueCompatible": true,
       "minimumSelections": 1,
+      "minimumSelectionsSemantics": "default-for-profiles-without-a-wordEditor.minimumPartOfSpeechSelections-override",
+      "profileOverrideProperty": "wordEditor.minimumPartOfSpeechSelections",
       "optionActivation": "toggle-then-close",
       "selectedIndicator": "checkmark-and-aria-selected",
       "customValuesAllowed": true,

@@ -4208,12 +4208,12 @@ body::-webkit-scrollbar,
           <h3 id="modalTitle" class="modal-title">添加韩语术语</h3>
           <button id="closeModalBtn" type="button" class="icon-btn" aria-label="关闭单词编辑窗口">✕</button>
         </div>
-        <form id="wordForm">
+        <form id="wordForm" novalidate>
           <input type="hidden" id="wordId">
 
-          <div class="form-group required-field">
-            <label class="form-label" for="inputWord">韩语 IT 术语 / 词组 * <span class="required-badge">必填</span></label>
-            <input type="text" id="inputWord" class="form-input" placeholder="如：샤드 / 스레드 피닝 / 헬스 체크" required>
+          <div class="form-group">
+            <label class="form-label" for="inputWord">韩语 IT 术语 / 词组</label>
+            <input type="text" id="inputWord" class="form-input" placeholder="如：샤드 / 스레드 피닝 / 헬스 체크">
           </div>
 
           <div class="form-group">
@@ -4226,9 +4226,9 @@ body::-webkit-scrollbar,
             <input type="text" id="inputPronunciationNote" class="form-input pronunciation-note-form-input" maxlength="500">
           </div>
 
-          <div class="form-group required-field">
-            <label class="form-label" for="inputMeaning">中文释义 * <span class="required-badge">必填</span></label>
-            <input type="text" id="inputMeaning" class="form-input" placeholder="如：分片；线程固定；健康检查" required>
+          <div class="form-group">
+            <label class="form-label" for="inputMeaning">中文释义</label>
+            <input type="text" id="inputMeaning" class="form-input" placeholder="如：分片；线程固定；健康检查">
           </div>
 
           <div class="form-group">
@@ -4260,10 +4260,10 @@ body::-webkit-scrollbar,
             </div>
           </div>
 
-          <div id="addWordPartOfSpeechGroup" class="form-group required-field">
-            <label class="form-label" for="inputPartOfSpeech">单词词性 *（可多选） <span class="required-badge">必填</span></label>
+          <div id="addWordPartOfSpeechGroup" class="form-group">
+            <label class="form-label" for="inputPartOfSpeech">单词词性（可多选）</label>
             <div id="partOfSpeechInputWrapper" class="part-of-speech-input-wrapper">
-              <input type="text" id="inputPartOfSpeech" class="form-input" placeholder="如：动词、短语（可多选/自定义）" autocomplete="off" aria-controls="partOfSpeechOptions" aria-expanded="false" onclick="if(window.app) window.app.openPartOfSpeechOptions(true)" oninput="if(window.app) { window.app.renderModalTags(); window.app.filterPartOfSpeechOptions(this.value); }" onblur="setTimeout(() => { if(window.app) window.app.closePartOfSpeechOptions(); }, 120)" required>
+              <input type="text" id="inputPartOfSpeech" class="form-input" placeholder="如：动词、短语（可多选/自定义）" autocomplete="off" aria-controls="partOfSpeechOptions" aria-expanded="false" onclick="if(window.app) window.app.openPartOfSpeechOptions(true)" oninput="if(window.app) { window.app.renderModalTags(); window.app.filterPartOfSpeechOptions(this.value); }" onblur="setTimeout(() => { if(window.app) window.app.closePartOfSpeechOptions(); }, 120)">
               <button id="partOfSpeechOptionsToggle" type="button" class="part-of-speech-options-toggle" aria-label="展开词性建议" aria-expanded="false" onpointerdown="event.preventDefault()" onclick="if(window.app) window.app.togglePartOfSpeechOptions(event)">▼</button>
               <div id="partOfSpeechOptions" class="part-of-speech-options-menu" role="listbox" aria-multiselectable="true" hidden></div>
             </div>
@@ -5421,8 +5421,8 @@ function createSupabaseSyncMethods(language) {
           const parsed = this.getParsedExamples(word);
           if (parsed.length > 0) {
             word.examples = parsed;
-            word.example = parsed.map(item => item.example).filter(Boolean).join('\n');
-            word.exampleTrans = parsed.map(item => item.trans).filter(Boolean).join('\n');
+            word.example = parsed.map(item => item.example).join('\n');
+            word.exampleTrans = parsed.map(item => item.trans).join('\n');
           }
         });
         SafeStorage.setItem(this.STORAGE_KEY, JSON.stringify(this.words));
@@ -6287,8 +6287,8 @@ class WorkVocabApp {
         const parsed = this.getParsedExamples(w);
         if (parsed && parsed.length > 0) {
           w.examples = parsed;
-          w.example = parsed.map(item => item.example).filter(Boolean).join('\n');
-          w.exampleTrans = parsed.map(item => item.trans).filter(Boolean).join('\n');
+          w.example = parsed.map(item => item.example).join('\n');
+          w.exampleTrans = parsed.map(item => item.trans).join('\n');
         }
       });
       try {
@@ -6468,7 +6468,7 @@ class WorkVocabApp {
     }).join('');
     const safeId = this.escapeHtml(String(word.id));
     const label = rating > 0 ? `${rating} 星` : '未设置星级';
-    return `<div class="star-rating ${extraClass}" data-rating-word-id="${safeId}" data-rating="${rating}" role="slider" tabindex="0" aria-label="${this.escapeHtml(word.word)}星级" aria-valuemin="0" aria-valuemax="5" aria-valuenow="${rating}" aria-valuetext="${label}" title="横向拖动或点击设置星级；重复点击当前星可清零" onclick="event.stopPropagation()" ondblclick="event.stopPropagation(); (window.app||window.vocabApp).setWordRating('${safeId}', 0)" onpointerdown="(window.app||window.vocabApp).beginRatingDrag(event, '${safeId}')" onkeydown="(window.app||window.vocabApp).handleRatingKeydown(event, '${safeId}')">${stars}</div>`;
+    return `<div class="star-rating ${extraClass}" data-rating-word-id="${safeId}" data-rating="${rating}" role="slider" tabindex="0" aria-label="${this.escapeHtml(this.getWordDisplayText(word))}星级" aria-valuemin="0" aria-valuemax="5" aria-valuenow="${rating}" aria-valuetext="${label}" title="横向拖动或点击设置星级；重复点击当前星可清零" onclick="event.stopPropagation()" ondblclick="event.stopPropagation(); (window.app||window.vocabApp).setWordRating('${safeId}', 0)" onpointerdown="(window.app||window.vocabApp).beginRatingDrag(event, '${safeId}')" onkeydown="(window.app||window.vocabApp).handleRatingKeydown(event, '${safeId}')">${stars}</div>`;
   }
 
   syncRatingWidgets(wordId) {
@@ -6856,10 +6856,10 @@ class WorkVocabApp {
       ? word.tags.map(tag => this.normalizeTaxonomyText(tag)).filter(Boolean)
       : [];
     const existingPartOfSpeechValues = this.getPartOfSpeechValues(word.partOfSpeech);
-    const partOfSpeechValues = existingPartOfSpeechValues.length ? existingPartOfSpeechValues : sourceTags.slice(0, 1);
+    const partOfSpeechValues = existingPartOfSpeechValues;
     const partOfSpeech = this.formatPartOfSpeechValues(partOfSpeechValues);
     const partOfSpeechKeys = new Set(partOfSpeechValues.map(value => value.toLowerCase()));
-    const customTagSource = existingPartOfSpeechValues.length ? sourceTags : sourceTags.slice(1);
+    const customTagSource = sourceTags;
     word.partOfSpeech = partOfSpeech;
     word.tags = [...new Set(customTagSource.filter(tag => !partOfSpeechKeys.has(tag.toLowerCase()) && tag !== '\u6613\u6df7'))];
     this.ensurePronunciationNoteTag(word);
@@ -6879,6 +6879,11 @@ class WorkVocabApp {
     }
     this.refreshRatingTagViews(wordId);
     return true;
+  }
+
+  getWordDisplayText(word) {
+    const value = String(word?.word || '').trim();
+    return value || '（空白词条）';
   }
 
   renderPartOfSpeechLabel(word) {
@@ -8875,10 +8880,10 @@ class WorkVocabApp {
     const selectedIds = Array.isArray(this.editingModalSimilarWordIds) ? this.editingModalSimilarWordIds.map(String) : [];
     const selectedWords = selectedIds.map(id => this.words.find(word => String(word.id) === id)).filter(Boolean);
     container.innerHTML = selectedWords.length ? selectedWords.map(word => `
-      <div class="modal-draft-selected-word" data-similar-word-id="${this.escapeHtml(String(word.id))}" tabindex="0" role="listitem" aria-label="${this.escapeHtml(word.word)}，可直接拖动排序" onpointerdown="(window.app||window.vocabApp).startModalSimilarWordSort(event)" ontouchstart="(window.app||window.vocabApp).startModalSimilarWordTouchSort(event)" onkeydown="(window.app||window.vocabApp).handleModalSimilarWordSortKey(event)" title="直接拖动卡片排序">
-        <div class="modal-draft-selected-word-title">${this.escapeHtml(word.word)}${word.reading ? ` <span style="color:var(--accent-secondary); font-weight:500;">${this.escapeHtml(word.reading)}</span>` : ''}</div>
+      <div class="modal-draft-selected-word" data-similar-word-id="${this.escapeHtml(String(word.id))}" tabindex="0" role="listitem" aria-label="${this.escapeHtml(this.getWordDisplayText(word))}，可直接拖动排序" onpointerdown="(window.app||window.vocabApp).startModalSimilarWordSort(event)" ontouchstart="(window.app||window.vocabApp).startModalSimilarWordTouchSort(event)" onkeydown="(window.app||window.vocabApp).handleModalSimilarWordSortKey(event)" title="直接拖动卡片排序">
+        <div class="modal-draft-selected-word-title">${this.escapeHtml(this.getWordDisplayText(word))}${word.reading ? ` <span style="color:var(--accent-secondary); font-weight:500;">${this.escapeHtml(word.reading)}</span>` : ''}</div>
         <div class="modal-draft-selected-word-meaning">${this.escapeHtml(word.meaning)}</div>
-        <button type="button" class="similar-word-remove-btn" onclick="event.stopPropagation(); (window.app||window.vocabApp).removeModalSimilarWord('${this.escapeHtml(String(word.id))}')" aria-label="移除相近词 ${this.escapeHtml(word.word)}" title="移除">×</button>
+        <button type="button" class="similar-word-remove-btn" onclick="event.stopPropagation(); (window.app||window.vocabApp).removeModalSimilarWord('${this.escapeHtml(String(word.id))}')" aria-label="移除相近词 ${this.escapeHtml(this.getWordDisplayText(word))}" title="移除">×</button>
       </div>
     `).join('') : '<div class="similar-word-empty">尚未添加相近词汇</div>';
   }
@@ -8897,7 +8902,7 @@ class WorkVocabApp {
     results.innerHTML = matches.length ? matches.map(word => {
       const isAdded = selectedIds.has(String(word.id));
       return `<button type="button" class="similar-word-search-result${isAdded ? ' is-added' : ''}" ${isAdded ? 'disabled aria-disabled="true"' : `onclick="event.stopPropagation(); (window.app||window.vocabApp).addModalSimilarWord('${this.escapeHtml(String(word.id))}')"`}>
-        <div class="similar-word-search-result-row"><span><strong>${this.escapeHtml(word.word)}</strong>${word.reading ? ` <span style="color:var(--accent-secondary);">${this.escapeHtml(word.reading)}</span>` : ''}</span>${isAdded ? '<span class="similar-word-added-badge">已添加</span>' : ''}</div>
+        <div class="similar-word-search-result-row"><span><strong>${this.escapeHtml(this.getWordDisplayText(word))}</strong>${word.reading ? ` <span style="color:var(--accent-secondary);">${this.escapeHtml(word.reading)}</span>` : ''}</span>${isAdded ? '<span class="similar-word-added-badge">已添加</span>' : ''}</div>
         <div style="margin-top:2px; color:var(--text-secondary); font-size:12px;">${this.escapeHtml(word.meaning)}</div>
       </button>`;
     }).join('') : '<div class="similar-word-search-hint">当前词库中没有匹配的单词</div>';
@@ -8951,8 +8956,8 @@ class WorkVocabApp {
     let rawEx = (w.example || '').replace(/<br\s*\/?>/gi, '\n');
     let rawTr = (w.exampleTrans || '').replace(/<br\s*\/?>/gi, '\n');
 
-    let exLines = rawEx.split(/\n+/).map(s => s.trim()).filter(Boolean);
-    let trLines = rawTr.split(/\n+/).map(s => s.trim()).filter(Boolean);
+    let exLines = rawEx.split(/\n/).map(s => s.trim());
+    let trLines = rawTr.split(/\n/).map(s => s.trim());
 
     // 3. 智能翻译对齐：如果例句切出了多行，而翻译未换行只有 1 行但包含句号 '。'
     if (exLines.length > 1 && trLines.length === 1) {
@@ -8962,10 +8967,11 @@ class WorkVocabApp {
       }
     }
 
-    return exLines.map((ex, idx) => ({
-      example: ex,
+    const rowCount = Math.max(exLines.length, trLines.length);
+    return Array.from({ length: rowCount }, (_, idx) => ({
+      example: exLines[idx] || '',
       trans: trLines[idx] || ''
-    }));
+    })).filter(pair => pair.example || pair.trans);
   }
 
   fillExamplePairsEditor(word = null) {
@@ -10586,8 +10592,8 @@ class WorkVocabApp {
     row.dataset.exampleIndex = String(index);
     row.innerHTML = `
       <button type="button" class="example-drag-handle" aria-label="拖动例句 ${index + 1} 排序" title="按住拖动排序" onpointerdown="(window.app||window.vocabApp).startExampleSort(event, 'editor')" onkeydown="(window.app||window.vocabApp).handleExampleSortKey(event, 'editor')">≡</button>
-      <textarea class="form-input example-pair-input example-source-input" rows="1" autocomplete="off" required></textarea>
-      <textarea class="form-input example-pair-input example-translation-input" rows="1" autocomplete="off" required></textarea>
+      <textarea class="form-input example-pair-input example-source-input" rows="1" autocomplete="off"></textarea>
+      <textarea class="form-input example-pair-input example-translation-input" rows="1" autocomplete="off"></textarea>
       <button type="button" class="example-pair-remove-btn" onclick="(window.app||window.vocabApp).removeExamplePairRow(this)">×</button>
     `;
     const addButton = document.getElementById('addExamplePairBtn');
@@ -10832,11 +10838,11 @@ class WorkVocabApp {
       const cleanPronunciationNote = typeof w.pronunciationNote === 'string' ? w.pronunciationNote.trim() : '';
 
       return `
-        <div class="similar-word-chip" data-similar-word-id="${this.escapeHtml(String(w.id))}" data-similar-target-id="${this.escapeHtml(String(targetWord.id))}" tabindex="0" role="button" aria-label="${this.escapeHtml(w.word)}，可直接拖动排序" onpointerdown="(window.app||window.vocabApp).startSimilarWordSort(event, '${targetWord.id}')" ontouchstart="(window.app||window.vocabApp).startSimilarWordTouchSort(event, '${targetWord.id}')" onkeydown="(window.app||window.vocabApp).handleSimilarWordSortKey(event, '${targetWord.id}')" onclick="(window.app||window.vocabApp).handleSimilarWordCardClick(event, '${w.id}')" style="width:100%; box-sizing:border-box; text-align:left;" title="直接拖动卡片排序；点击查看详情">
-          <button type="button" class="similar-word-remove-btn" onclick="event.stopPropagation(); (window.app||window.vocabApp).removeSimilarWord('${targetWord.id}', '${w.id}')" aria-label="从当前词的相近表达中删除 ${this.escapeHtml(w.word)}" title="从当前面板删除">×</button>
+        <div class="similar-word-chip" data-similar-word-id="${this.escapeHtml(String(w.id))}" data-similar-target-id="${this.escapeHtml(String(targetWord.id))}" tabindex="0" role="button" aria-label="${this.escapeHtml(this.getWordDisplayText(w))}，可直接拖动排序" onpointerdown="(window.app||window.vocabApp).startSimilarWordSort(event, '${targetWord.id}')" ontouchstart="(window.app||window.vocabApp).startSimilarWordTouchSort(event, '${targetWord.id}')" onkeydown="(window.app||window.vocabApp).handleSimilarWordSortKey(event, '${targetWord.id}')" onclick="(window.app||window.vocabApp).handleSimilarWordCardClick(event, '${w.id}')" style="width:100%; box-sizing:border-box; text-align:left;" title="直接拖动卡片排序；点击查看详情">
+          <button type="button" class="similar-word-remove-btn" onclick="event.stopPropagation(); (window.app||window.vocabApp).removeSimilarWord('${targetWord.id}', '${w.id}')" aria-label="从当前词的相近表达中删除 ${this.escapeHtml(this.getWordDisplayText(w))}" title="从当前面板删除">×</button>
           <div class="similar-word-header">
             <div class="similar-word-title">
-              <span class="similar-word-text" style="font-size:15px; font-weight:700; color:var(--text-primary);">${this.escapeHtml(w.word)}</span>
+              <span class="similar-word-text" style="font-size:15px; font-weight:700; color:var(--text-primary);">${this.escapeHtml(this.getWordDisplayText(w))}</span>
               ${cleanReading ? `<span class="similar-word-reading" style="font-size:13px; color:var(--accent-secondary);">[${this.escapeHtml(cleanReading)}]</span>` : ''}
               ${cleanPronunciationNote ? `<span class="similar-word-pronunciation-note" title="${this.escapeHtml(cleanPronunciationNote)}">${this.escapeHtml(cleanPronunciationNote)}</span>` : ''}
             </div>
@@ -11228,7 +11234,7 @@ class WorkVocabApp {
       return `
       <button type="button" class="similar-word-search-result${isAdded ? ' is-added' : ''}" ${isAdded ? 'disabled aria-disabled="true"' : `onclick="event.stopPropagation(); (window.app||window.vocabApp).addSimilarWord('${targetWord.id}', '${word.id}', this)"`}>
         <div class="similar-word-search-result-row">
-          <span><strong>${this.escapeHtml(word.word)}</strong>${word.reading ? ` <span style="color:var(--accent-secondary);">${this.escapeHtml(word.reading)}</span>` : ''}</span>
+          <span><strong>${this.escapeHtml(this.getWordDisplayText(word))}</strong>${word.reading ? ` <span style="color:var(--accent-secondary);">${this.escapeHtml(word.reading)}</span>` : ''}</span>
           ${isAdded ? '<span class="similar-word-added-badge">已添加</span>' : ''}
         </div>
         <div style="margin-top:2px; color:var(--text-secondary); font-size:12px;">${this.escapeHtml(word.meaning)}</div>
@@ -11392,7 +11398,8 @@ class WorkVocabApp {
     const detailModalHeader = backBtn?.closest('.detail-modal-header');
     if (detailModalHeader) detailModalHeader.classList.toggle('detail-history-visible', hasDetailHistory);
 
-    document.getElementById('detailWord').textContent = word.word;
+    const detailWord = document.getElementById('detailWord');
+    if (detailWord) detailWord.textContent = this.getWordDisplayText(word);
     document.getElementById('detailReading').textContent = word.reading || '';
     const detailPronunciationNoteControls = document.getElementById('detailPronunciationNoteControls');
     if (detailPronunciationNoteControls) {
@@ -11522,16 +11529,7 @@ class WorkVocabApp {
         }))
       : [];
 
-    if (!wordText || !meaning || !partOfSpeech) {
-      this.showToast('请填写韩语术语、词性与释义');
-      return false;
-    }
-
-    if (collectedExamplePairs.some(pair => Boolean(pair.example) !== Boolean(pair.trans))) {
-      this.showToast('每条例句都需要同时填写韩语原句与中文翻译');
-      return false;
-    }
-    const examplePairs = collectedExamplePairs.filter(pair => pair.example && pair.trans);
+    const examplePairs = collectedExamplePairs.filter(pair => pair.example || pair.trans);
 
     const existingWord = id ? this.words.find(w => w.id === id) : null;
     const partOfSpeechKeys = new Set(this.getPartOfSpeechValues(partOfSpeech).map(value => value.toLowerCase()));
@@ -12293,9 +12291,9 @@ class WorkVocabApp {
         };
       }
 
-      const exampleHtml = firstEx && firstEx.example ? `
+      const exampleHtml = firstEx && (firstEx.example || firstEx.trans) ? `
         <div class="word-example-preview">
-          <div class="ex-preview-text">${this.escapeHtml(firstEx.example)}</div>
+          ${firstEx.example ? `<div class="ex-preview-text">${this.escapeHtml(firstEx.example)}</div>` : ''}
           ${firstEx.trans ? `<div class="ex-preview-trans">${this.escapeHtml(firstEx.trans)}</div>` : ''}
         </div>
       ` : '';
@@ -12304,7 +12302,7 @@ class WorkVocabApp {
         <div class="word-card" data-id="${w.id}" onclick="(window.app||window.vocabApp).showDetailModal('${w.id}')" style="cursor:pointer;" title="点击查看详情与全量例句">
           <div class="word-header">
             <div class="word-title-group">
-              <span class="word-text">${this.escapeHtml(w.word)}</span>
+              <span class="word-text">${this.escapeHtml(this.getWordDisplayText(w))}</span>
               <button type="button" class="word-copy-btn" data-copy-word-id="${this.escapeHtml(String(w.id))}" aria-label="复制词条" title="复制词条" onpointerdown="event.stopPropagation()" onclick="(window.app||window.vocabApp).copyWordText(event, this.dataset.copyWordId, this)">⧉</button>
               ${w.enMeaning ? `<span class="en-meaning-badge">${this.escapeHtml(w.enMeaning)}</span>` : ''}
             </div>
@@ -12833,11 +12831,13 @@ class WorkVocabApp {
   }
 
   resolveReviewQuestionMode(word) {
+    if (!String(word?.word || '').trim()) return 'recognition';
     const mixedModes = ['recognition', 'meaning-input', 'example-cloze'];
     let mode = this.reviewQuestionMode === 'mixed'
       ? mixedModes[this.currentReviewIndex % mixedModes.length]
       : this.reviewQuestionMode;
     if (mode === 'example-cloze' && !this.getReviewCloze(word)) mode = 'meaning-input';
+    if (mode === 'meaning-input' && !String(word?.meaning || '').trim()) mode = 'recognition';
     return mode;
   }
 
@@ -12896,7 +12896,7 @@ class WorkVocabApp {
     const frontHint = document.querySelector('#flashcard .card-face-front .card-hint');
     const cloze = this.reviewCurrentQuestionMode === 'example-cloze' ? this.getReviewCloze(word) : null;
     if (this.reviewCurrentQuestionMode === 'recognition') {
-      setText('cardFrontWord', word.word);
+      setText('cardFrontWord', this.getWordDisplayText(word));
       setText('cardFrontReading', word.reading || '');
       if (frontHint) frontHint.textContent = '先回忆释义，再点击翻卡 ↺';
     } else if (this.reviewCurrentQuestionMode === 'example-cloze' && cloze) {
@@ -12909,7 +12909,7 @@ class WorkVocabApp {
       if (frontHint) frontHint.textContent = '主动回忆后输入答案';
     }
 
-    setText('cardBackAnswerWord', word.word || '');
+    setText('cardBackAnswerWord', this.getWordDisplayText(word));
     const frontRating = byId('cardFrontRating');
     const backRating = byId('cardBackRating');
     if (frontRating) frontRating.innerHTML = this.renderStarRating(word, 'review-star-rating');
@@ -13098,15 +13098,21 @@ class WorkVocabApp {
   }
 
   speakWord(text) {
+    const speechText = String(text || '').trim();
+    if (!speechText) {
+      this.showToast('⚠️ 当前词条没有可朗读内容');
+      return false;
+    }
     if (!('speechSynthesis' in window)) {
       this.showToast('当前浏览器不支持语音');
-      return;
+      return false;
     }
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
+    const utterance = new SpeechSynthesisUtterance(speechText);
     utterance.lang = 'ko-KR';
     utterance.rate = 0.88;
     window.speechSynthesis.speak(utterance);
+    return true;
   }
 
   async copyWordText(event, wordId = null, button = null) {
@@ -13418,7 +13424,9 @@ class WorkVocabApp {
     defaultColumns.push(
       { key: 'example', title: isWork ? '韩中例句' : '韩中例句', width: 58, value: word => {
         const firstExample = this.getParsedExamples(word)[0] || { example: '', trans: '' };
-        return [String(firstExample.example || '').trim(), String(firstExample.trans || '').trim()].filter(Boolean).join('\n');
+        const example = String(firstExample.example || '').trim();
+        const trans = String(firstExample.trans || '').trim();
+        return example || trans ? `${example}\n${trans}` : '';
       } }
     );
     const optionalColumns = [
@@ -13713,6 +13721,7 @@ class WorkVocabApp {
         if (!stagedById.has(stableId)) throw new Error(`第 ${item.excelRow} 行的词条标识不存在，无法安全覆盖`);
         targetId = stableId;
       } else {
+        if (!visibleWord) throw new Error(`第 ${item.excelRow} 行的单词不能为空：旧版文件没有稳定词条标识，无法安全定位`);
         const matches = currentByWord.get(visibleWord) || [];
         if (matches.length !== 1) throw new Error(`第 ${item.excelRow} 行无法按单词唯一匹配现有词条`);
         targetId = String(matches[0].id);
@@ -13721,7 +13730,7 @@ class WorkVocabApp {
       matchedIds.add(targetId);
       const values = {};
       keys.forEach((key, index) => { values[key] = String(item.row[index] ?? '').replaceAll('\r\n', '\n').replaceAll('\r', '\n'); });
-      return { targetId, excelRow: item.excelRow, values };
+      return { targetId, excelRow: item.excelRow, values, hasStableId: Boolean(stableId) };
     });
 
     const similarDirectives = new Map();
@@ -13731,18 +13740,15 @@ class WorkVocabApp {
         const value = String(rawValue ?? '');
         if (key === 'word') {
           const word = value.trim();
-          if (!word) throw new Error(`第 ${instruction.excelRow} 行的单词不能为空`);
+          if (!word && !instruction.hasStableId) throw new Error(`第 ${instruction.excelRow} 行的单词不能为空：旧版文件没有稳定词条标识，无法安全定位`);
           target.word = word;
         } else if (key === 'partOfSpeech') {
           const partOfSpeech = this.formatPartOfSpeechValues(value);
-          if (!partOfSpeech) throw new Error(`第 ${instruction.excelRow} 行的词性不能为空`);
           target.partOfSpeech = partOfSpeech;
           const partOfSpeechKeys = new Set(this.getPartOfSpeechValues(partOfSpeech).map(item => item.toLowerCase()));
           target.tags = Array.isArray(target.tags) ? target.tags.filter(tag => !partOfSpeechKeys.has(this.normalizeTaxonomyText(tag).toLowerCase())) : [];
         } else if (key === 'meaning') {
-          const meaning = value.trim();
-          if (!meaning) throw new Error(`第 ${instruction.excelRow} 行的中文释义不能为空`);
-          target.meaning = meaning;
+          target.meaning = value.trim();
         } else if (key === 'enMeaning') {
           target.enMeaning = value.trim();
         } else if (key === 'reading') {
@@ -13763,7 +13769,6 @@ class WorkVocabApp {
             const lines = value.split('\n');
             const example = String(lines.shift() || '').trim();
             const trans = lines.join('\n').trim();
-            if (!example || !trans) throw new Error(`第 ${instruction.excelRow} 行的例句必须同时包含原句和中文翻译`);
             if (existingPairs.length) existingPairs[0] = { example, trans };
             else existingPairs.push({ example, trans });
           }
@@ -14001,15 +14006,37 @@ class WorkVocabApp {
         if (Array.isArray(imported)) {
           let count = 0;
           imported.forEach(item => {
-            if (item.word && item.meaning) {
-              if (!this.words.some(w => w.id === item.id || (w.word === item.word && w.meaning === item.meaning))) {
-                this.words.unshift({
-                  ...item,
-                  id: item.id || ('work_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4))
-                });
-                count++;
-              }
+            if (!item || typeof item !== 'object' || Array.isArray(item)) return;
+            const requestedId = String(item.id || '').trim();
+            if (requestedId && this.words.some(word => String(word?.id || '') === requestedId)) return;
+            let stableId = requestedId;
+            while (!stableId || this.words.some(word => String(word?.id || '') === stableId)) {
+              stableId = 'work_' + Date.now() + '_import_' + Math.random().toString(36).slice(2, 8);
             }
+            const examples = Array.isArray(item.examples) ? item.examples.map(pair => ({
+              example: String(pair?.example ?? pair?.kr ?? pair?.korean ?? ''),
+              trans: String(pair?.trans ?? pair?.cn ?? pair?.chinese ?? pair?.meaning ?? '')
+            })).filter(pair => pair.example || pair.trans) : [];
+            this.words.unshift({
+              ...item,
+              id: stableId,
+              word: String(item.word ?? ''),
+              reading: String(item.reading ?? ''),
+              pronunciationNote: String(item.pronunciationNote ?? ''),
+              meaning: String(item.meaning ?? ''),
+              enMeaning: String(item.enMeaning ?? ''),
+              partOfSpeech: String(item.partOfSpeech ?? ''),
+              userNote: String(item.userNote ?? ''),
+              notes: String(item.notes ?? ''),
+              example: String(item.example ?? ''),
+              exampleTrans: String(item.exampleTrans ?? ''),
+              examples,
+              tags: Array.isArray(item.tags) ? item.tags.map(tag => String(tag || '')).filter(Boolean) : [],
+              manualSimilarWordIds: Array.isArray(item.manualSimilarWordIds) ? item.manualSimilarWordIds.map(String) : [],
+              hiddenSimilarWordIds: Array.isArray(item.hiddenSimilarWordIds) ? item.hiddenSimilarWordIds.map(String) : [],
+              autoSimilarWordIds: []
+            });
+            count++;
           });
           const persisted = this.saveData();
           this.renderWordList();
@@ -19661,9 +19688,9 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!word || typeof word !== 'object') return;
             var sourceTags = Array.isArray(word.tags) ? word.tags.map(function(tag) { return String(tag || '').replace(/^#/, '').trim(); }).filter(Boolean) : [];
             var existingPartOfSpeechValues = String(word.partOfSpeech || '').split(/[、,，;；\n]+/).map(function(value) { return value.replace(/^#/, '').trim(); }).filter(Boolean);
-            var partOfSpeechValues = existingPartOfSpeechValues.length ? Array.from(new Set(existingPartOfSpeechValues)) : sourceTags.slice(0, 1);
+            var partOfSpeechValues = Array.from(new Set(existingPartOfSpeechValues));
             var partOfSpeechKeys = new Set(partOfSpeechValues.map(function(value) { return value.toLowerCase(); }));
-            var customTags = existingPartOfSpeechValues.length ? sourceTags : sourceTags.slice(1);
+            var customTags = sourceTags;
             word.partOfSpeech = partOfSpeechValues.join('、');
             word.tags = Array.from(new Set(customTags.filter(function(tag) { return !partOfSpeechKeys.has(tag.toLowerCase()) && tag !== '\u6613\u6df7'; })));
           });

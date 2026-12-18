@@ -62,6 +62,15 @@ class VocabAppTester:
         seed_import = work_profile.get("seedImport") or {}
         return self.is_work_spreadsheet_import(item, lang_code) and field in set(seed_import.get("allowedEmptyFields") or [])
 
+    def get_contract_language_profile(self, filepath):
+        return self.quality_contract["languageProfiles"][os.path.basename(filepath)]
+
+    def get_required_word_field_ids(self, filepath):
+        language_profile = self.get_contract_language_profile(filepath)
+        word_editor_profile = language_profile.get("wordEditor") or {}
+        default_fields = self.quality_contract["uiContracts"]["requiredWordFields"]["fields"]
+        return list(word_editor_profile.get("requiredFields", default_fields))
+
     def assert_true(self, condition, test_name, error_msg):
         if condition:
             self.passed_count += 1
@@ -1155,7 +1164,7 @@ class VocabAppTester:
 
         taxonomy_structure = all(token in content for token in (
             'id="addWordPartOfSpeechGroup"',
-            'for="inputPartOfSpeech">单词词性 *',
+            'for="inputPartOfSpeech">单词词性',
             'id="inputPartOfSpeech"',
             'id="partOfSpeechInputWrapper"',
             'id="partOfSpeechOptionsToggle"',
@@ -1948,16 +1957,54 @@ class VocabAppTester:
             "完整词条弹窗的发音备注不是单行输入、字段顺序不正确，或保存时仍会强制清空 pronunciationNote",
         )
 
-        required_field_groups = content.count('class="form-group required-field"') == 3
-        required_badges = content.count('class="required-badge">必填</span>') == 3
-        required_field_markup = all(token in content for token in (
-            '<div class="form-group required-field">\n            <label class="form-label" for="inputWord">',
-            '<div class="form-group required-field">\n            <label class="form-label" for="inputMeaning">',
-            '<div id="addWordPartOfSpeechGroup" class="form-group required-field">',
-            'id="inputWord" class="form-input"',
-            'id="inputMeaning" class="form-input"',
-            'id="inputPartOfSpeech" class="form-input"',
-        ))
+        expected_required_field_ids = self.get_required_word_field_ids(filepath)
+        word_form_match = re.search(r'<form id="wordForm"([^>]*)>(.*?)</form>', content, re.DOTALL)
+        word_form_attributes = word_form_match.group(1) if word_form_match else ''
+        word_form_markup = word_form_match.group(2) if word_form_match else ''
+        editor_control_ids = [
+            'inputWord', 'inputReading', 'inputPronunciationNote', 'inputMeaning',
+            'inputUserNote', 'inputPartOfSpeech',
+        ]
+        if secondary_input_id:
+            editor_control_ids.append(secondary_input_id)
+
+        def control_has_required_attribute(control_id):
+            match = re.search(
+                # The POS input contains an inline arrow function (`=>`) inside
+                # an attribute, so `[^>]*` would stop before its trailing
+                # `required` attribute even though the HTML tag is intact.
+                rf'<(?:input|textarea|select)\b[^\r\n]*\bid="{re.escape(control_id)}"[^\r\n]*>',
+                word_form_markup,
+                re.DOTALL,
+            )
+            return bool(match and re.search(r'\srequired(?:\s|=|/?>)', match.group(0)))
+
+        required_field_groups = content.count('class="form-group required-field"') == len(expected_required_field_ids)
+        required_badges = content.count('class="required-badge">必填</span>') == len(expected_required_field_ids)
+        required_attributes_match_profile = all(
+            control_has_required_attribute(control_id) == (control_id in expected_required_field_ids)
+            for control_id in editor_control_ids
+        )
+        expected_required_markup = all(
+            re.search(
+                rf'<div[^>]*class="[^"]*\brequired-field\b[^"]*"[^>]*>\s*'
+                rf'<label[^>]*for="{re.escape(control_id)}"[^>]*>[^<]*\*[^<]*'
+                rf'<span class="required-badge">必填</span>',
+                word_form_markup,
+                re.DOTALL,
+            )
+            for control_id in expected_required_field_ids
+        )
+        optional_fields_unmarked = all(
+            not re.search(
+                rf'<div[^>]*class="[^"]*\brequired-field\b[^"]*"[^>]*>\s*'
+                rf'<label[^>]*for="{re.escape(control_id)}"',
+                word_form_markup,
+                re.DOTALL,
+            )
+            for control_id in editor_control_ids
+            if control_id not in expected_required_field_ids
+        )
         required_field_styles = all(token in content for token in (
             '.required-field .form-label {',
             '.required-badge {',
@@ -1967,11 +2014,52 @@ class VocabAppTester:
             '.required-field > .form-input:focus,',
             'border-style: solid;',
         ))
-        self.assert_true(
-            required_field_groups and required_badges and required_field_markup and required_field_styles,
-            f"[{lang_name}] 新增编辑弹窗-仅单词、中文释义与词性显示必填胶囊和玫红虚线框",
-            "必填字段数量、分组、可见胶囊或虚线/聚焦样式不完整，或可选字段被误标为必填",
-        )
+        if lang_code == 'work':
+            add_example_start = content.find('addExamplePairRow(pair = null, focusNewRow = true) {')
+            add_example_end = content.find('\n  autoResizeExamplePairInput(', add_example_start)
+            add_example_source = content[add_example_start:add_example_end]
+            work_all_fields_optional = (
+                expected_required_field_ids == []
+                and word_form_match is not None
+                and required_field_groups
+                and required_badges
+                and required_attributes_match_profile
+                and expected_required_markup
+                and optional_fields_unmarked
+                and 'novalidate' in word_form_attributes.split()
+                and not re.search(r'\srequired(?:\s|=|/?>)', word_form_markup)
+                and ' autocomplete="off" required' not in add_example_source
+                and 'if (!wordText || !meaning || !partOfSpeech)' not in content
+                and '请填写韩语术语、词性与释义' not in content
+            )
+            self.assert_true(
+                work_all_fields_optional and required_field_styles,
+                "[工作术语] 新增编辑弹窗-profile 声明的全部手工字段均可为空",
+                "WORK 仍残留 required 属性、必填分组/胶囊、三字段保存拦截或动态例句 required；共享必填样式也不得从镜像 CSS 删除",
+            )
+        else:
+            save_guard_preserved = (
+                'if (!wordText || !meaning || !partOfSpeech)' in content
+                and re.search(r"this\.showToast\('请填写(?:韩语单词|日语单词|英语单词)、词性与释义'\)", content)
+            )
+            self.assert_true(
+                expected_required_field_ids == ['inputWord', 'inputMeaning', 'inputPartOfSpeech']
+                and required_field_groups
+                and required_badges
+                and required_attributes_match_profile
+                and expected_required_markup
+                and optional_fields_unmarked
+                and 'novalidate' not in word_form_attributes.split()
+                and required_field_styles
+                and bool(save_guard_preserved),
+                f"[{lang_name}] 新增编辑弹窗-仅单词、中文释义与词性显示必填胶囊和玫红虚线框",
+                "必填字段数量、分组、可见胶囊、HTML required、保存拦截或虚线/聚焦样式不完整，或可选字段被误标为必填；"
+                f"required={expected_required_field_ids}, groups={required_field_groups}, badges={required_badges}, "
+                f"attributes={required_attributes_match_profile}:"
+                f"{[(control_id, control_has_required_attribute(control_id)) for control_id in editor_control_ids]}, "
+                f"markup={expected_required_markup}, optional={optional_fields_unmarked}, "
+                f"novalidate={'novalidate' in word_form_attributes.split()}, styles={required_field_styles}, guard={bool(save_guard_preserved)}",
+            )
 
         pronunciation_note_inline_card_controls = all(token in content for token in (
             'class="word-card-pronunciation-note-add-btn"',
@@ -2338,15 +2426,37 @@ class VocabAppTester:
         ))
         self.assert_true(legacy_example_inputs_removed, f"[{lang_name}] 编辑弹窗-旧原句大文本框与独立翻译框已完全移除", "旧 inputExample/inputExampleTrans 控件或读写逻辑仍残留，可能与三行编辑器冲突")
 
-        example_pair_persistence = all(token in content for token in (
+        shared_example_pair_persistence = all(token in content for token in (
             'const collectedExamplePairs = Array.isArray(draft.examplePairs)',
-            'collectedExamplePairs.some(pair => Boolean(pair.example) !== Boolean(pair.trans))',
-            'const examplePairs = collectedExamplePairs.filter(pair => pair.example && pair.trans)',
             'const examples = examplePairs.map(pair => ({ example: pair.example, trans: pair.trans }))',
             "const example = examples.map(pair => pair.example).join('\\n')",
             "const exampleTrans = examples.map(pair => pair.trans).join('\\n')",
         )) and 'examplePairs.length < 3' not in content
-        self.assert_true(example_pair_persistence, f"[{lang_name}] 编辑弹窗-零条例句可保存且非空例句仍成对校验并完整持久化", "保存逻辑仍强制最低三组，或未正确过滤全空行、校验半填写行及同步例句字段")
+        if lang_code == 'work':
+            example_pair_persistence = shared_example_pair_persistence and all(token in content for token in (
+                'const examplePairs = collectedExamplePairs.filter(pair => pair.example || pair.trans)',
+                "return example || trans ? `${example}\\n${trans}` : '';",
+                'return { targetId, excelRow: item.excelRow, values, hasStableId: Boolean(stableId) };',
+            )) and all(token not in content for token in (
+                'collectedExamplePairs.some(pair => Boolean(pair.example) !== Boolean(pair.trans))',
+                'const examplePairs = collectedExamplePairs.filter(pair => pair.example && pair.trans)',
+                '每条例句都需要同时填写韩语原句与中文翻译',
+            ))
+            self.assert_true(
+                example_pair_persistence,
+                "[工作术语] 编辑弹窗-零条、源侧单边与译侧单边例句均按位置完整持久化",
+                "WORK 仍拒绝或丢弃单侧手工例句，或 Excel 两位置行未保留空侧",
+            )
+        else:
+            example_pair_persistence = shared_example_pair_persistence and all(token in content for token in (
+                'collectedExamplePairs.some(pair => Boolean(pair.example) !== Boolean(pair.trans))',
+                'const examplePairs = collectedExamplePairs.filter(pair => pair.example && pair.trans)',
+            ))
+            self.assert_true(
+                example_pair_persistence,
+                f"[{lang_name}] 编辑弹窗-零条例句可保存且非空例句仍成对校验并完整持久化",
+                "保存逻辑仍强制最低三组，或未正确过滤全空行、校验半填写行及同步例句字段",
+            )
 
         example_pair_layout = all(token in content for token in (
             '.example-pairs-editor {',
@@ -4204,6 +4314,46 @@ class VocabAppTester:
                     const plannedMultiPartOfSpeechWord = multiPartOfSpeechPlan.words.find(word => word.id === 'roundtrip-a');
                     const multiPartOfSpeechNormalized = plannedMultiPartOfSpeechWord?.partOfSpeech === '名词、短语、副词'
                       && !plannedMultiPartOfSpeechWord?.tags?.some(tag => ['名词', '短语', '副词'].includes(tag));
+                    let workOptionalExcelRoundTrip = true;
+                    let workLegacyBlankWordRequiresStableId = true;
+                    if (app.RESOURCE_LANGUAGE === 'work') {
+                      const sourceOnly = {
+                        ...JSON.parse(JSON.stringify(app.words[0])),
+                        word:'', partOfSpeech:'', meaning:'',
+                        examples:[{example:'Excel 仅源侧例句', trans:''}],
+                        example:'Excel 仅源侧例句', exampleTrans:''
+                      };
+                      const translationOnly = {
+                        ...JSON.parse(JSON.stringify(app.words[1])),
+                        word:'', partOfSpeech:'', meaning:'',
+                        examples:[{example:'', trans:'Excel 仅译侧例句'}],
+                        example:'', exampleTrans:'Excel 仅译侧例句'
+                      };
+                      const optionalBlob = app.createVocabularyXlsxBlob([sourceOnly, translationOnly]);
+                      const optionalRows = await app.parseVocabularyXlsxFile(optionalBlob);
+                      const optionalPlan = app.prepareVocabularyExcelImport(optionalRows);
+                      const optionalA = optionalPlan.words.find(word => word.id === 'roundtrip-a');
+                      const optionalB = optionalPlan.words.find(word => word.id === 'roundtrip-b');
+                      const optionalPairsA = app.getParsedExamples(optionalA);
+                      const optionalPairsB = app.getParsedExamples(optionalB);
+                      workOptionalExcelRoundTrip = optionalPlan.changedIds.includes('roundtrip-a')
+                        && optionalPlan.changedIds.includes('roundtrip-b')
+                        && optionalA?.word === '' && optionalA?.partOfSpeech === '' && optionalA?.meaning === ''
+                        && optionalB?.word === '' && optionalB?.partOfSpeech === '' && optionalB?.meaning === ''
+                        && optionalPairsA[0]?.example === 'Excel 仅源侧例句' && optionalPairsA[0]?.trans === ''
+                        && optionalPairsB[0]?.example === '' && optionalPairsB[0]?.trans === 'Excel 仅译侧例句'
+                        && optionalA?.example === 'Excel 仅源侧例句' && optionalA?.exampleTrans === ''
+                        && optionalB?.example === '' && optionalB?.exampleTrans === 'Excel 仅译侧例句';
+                      try {
+                        app.prepareVocabularyExcelImport([
+                          ['单词', '中文释义'],
+                          ['', '旧版无稳定 ID 不得靠空词名定位']
+                        ]);
+                        workLegacyBlankWordRequiresStableId = false;
+                      } catch (error) {
+                        workLegacyBlankWordRequiresStableId = String(error?.message || error).includes('稳定词条标识');
+                      }
+                    }
                     let legacyMissingWordRejected = false;
                     try {
                       app.prepareVocabularyExcelImport([[meaningTitle], ['legacy-without-word']]);
@@ -4290,7 +4440,7 @@ class VocabAppTester:
                       && JSON.stringify(app.getPendingCloudChanges()) === pendingBeforeFailure
                       && JSON.stringify(await app.getCloudSyncUndoHistory()) === historyBeforeFailure;
 
-                    done({hiddenStableIdPresent, separateMeaningColumns, customSubsetWithoutWordAccepted, independentSecondaryMeaningImport, multiPartOfSpeechNormalized, legacyMissingWordRejected, sharedStringsParsed, badHeaderRejected, badIdRejected, validImported, fieldUpdatesApplied, relationsApplied, pendingFieldsTracked, importSnapshotSaved, bothRestoreDisabled, importRollbackWorked, failedImportRolledBack});
+                    done({hiddenStableIdPresent, separateMeaningColumns, customSubsetWithoutWordAccepted, independentSecondaryMeaningImport, multiPartOfSpeechNormalized, workOptionalExcelRoundTrip, workLegacyBlankWordRequiresStableId, legacyMissingWordRejected, sharedStringsParsed, badHeaderRejected, badIdRejected, validImported, fieldUpdatesApplied, relationsApplied, pendingFieldsTracked, importSnapshotSaved, bothRestoreDisabled, importRollbackWorked, failedImportRolledBack});
                   } catch (error) {
                     done({error:String(error), stack:String(error?.stack || '')});
                   } finally {
@@ -5843,6 +5993,76 @@ class VocabAppTester:
                 "Tag 等编辑没有更新卡片 updatedAt，无法可靠上传",
             )
 
+            if lang_code == 'work':
+                active_empty_cloud_result = driver.execute_script("""
+                    const app = window.app;
+                    const originalWords = app.words;
+                    const id = 'work_active_empty_cloud_contract';
+                    const ownsEmptyFields = value => ['word', 'meaning', 'partOfSpeech'].every(field =>
+                      Object.prototype.hasOwnProperty.call(value || {}, field) && value[field] === ''
+                    );
+                    try {
+                      const localWord = {
+                        id,
+                        word:'旧术语',
+                        meaning:'旧中文释义',
+                        partOfSpeech:'名词',
+                        fieldUpdatedAt:{word:100, meaning:100, partOfSpeech:100},
+                        updatedAt:100
+                      };
+                      const cloudPayload = {
+                        id,
+                        word:'',
+                        meaning:'',
+                        partOfSpeech:'',
+                        fieldUpdatedAt:{word:200, meaning:200, partOfSpeech:200},
+                        updatedAt:200
+                      };
+                      const merged = app.mergeWordFields(localWord, cloudPayload, 100, 200);
+                      const blankWord = {
+                        id,
+                        word:'',
+                        meaning:'',
+                        partOfSpeech:'',
+                        reading:'',
+                        pronunciationNote:'',
+                        enMeaning:'',
+                        userNote:'',
+                        example:'',
+                        exampleTrans:'',
+                        examples:[],
+                        tags:[],
+                        manualSimilarWordIds:[],
+                        autoSimilarWordIds:[],
+                        mastered:false,
+                        rating:0,
+                        createdAt:300,
+                        updatedAt:300,
+                        fieldUpdatedAt:{word:300, meaning:300, partOfSpeech:300}
+                      };
+                      app.words = [blankWord];
+                      const rows = app.buildCloudRows('00000000-0000-0000-0000-000000000000', [], false);
+                      const payload = rows.find(row => row.word_id === id)?.payload;
+                      return {
+                        newerCloudEmptyValuesWin: ownsEmptyFields(merged),
+                        blankPayloadKeepsOwnProperties: ownsEmptyFields(payload),
+                        blankPayloadStableId: payload?.id === id
+                      };
+                    } finally {
+                      app.words = originalWords;
+                    }
+                """)
+                self.assert_true(
+                    bool(
+                        active_empty_cloud_result
+                        and active_empty_cloud_result.get('newerCloudEmptyValuesWin')
+                        and active_empty_cloud_result.get('blankPayloadKeepsOwnProperties')
+                        and active_empty_cloud_result.get('blankPayloadStableId')
+                    ),
+                    "[工作术语] 浏览器云同步-主动空值按字段时间覆盖并保留空字段 own-property",
+                    "较新的云端空 word/meaning/partOfSpeech 未覆盖本地旧值，或全空卡 buildCloudRows payload 丢失空字段/稳定 ID",
+                )
+
             strict_sync_flow_result = driver.execute_async_script("""
                 const done = arguments[0];
                 const app = window.app;
@@ -6863,48 +7083,381 @@ class VocabAppTester:
                 f"新增弹窗例句双栏结构异常: {blank_example_pair_editor}",
             )
             required_field_visuals = driver.execute_script("""
-                const requiredIds = ['inputWord', 'inputMeaning', 'inputPartOfSpeech'];
-                const optionalIds = ['inputReading', 'inputPronunciationNote', 'inputUserNote'];
-                const requiredInputs = requiredIds.map(id => document.getElementById(id));
-                const optionalInputs = optionalIds.map(id => document.getElementById(id));
+                const expectedRequiredIds = new Set(arguments[0] || []);
+                const isWork = Boolean(arguments[1]);
+                const secondaryInputId = String(arguments[2] || '');
+                const app = window.app;
+                const form = document.getElementById('wordForm');
+                const editorIds = ['inputWord', 'inputReading', 'inputPronunciationNote', 'inputMeaning', 'inputUserNote', 'inputPartOfSpeech'];
+                if (secondaryInputId) editorIds.push(secondaryInputId);
+                const editorInputs = editorIds.map(id => document.getElementById(id));
                 const reading = document.getElementById('inputReading');
                 const pronunciationNote = document.getElementById('inputPronunciationNote');
-                if ([...requiredInputs, ...optionalInputs].some(input => !input)) return null;
-                const requiredStylesVisible = requiredInputs.every(input => {
+                if (!app || !form || editorInputs.some(input => !input)) return null;
+                const requiredStylesVisible = editorInputs.every(input => {
                   const group = input.closest('.form-group');
                   const badge = group?.querySelector('.required-badge');
-                  return group?.classList.contains('required-field')
-                    && input.required
-                    && badge?.textContent.trim() === '必填'
-                    && getComputedStyle(input).borderTopStyle === 'dashed';
+                  const shouldBeRequired = expectedRequiredIds.has(input.id);
+                  return shouldBeRequired
+                    ? group?.classList.contains('required-field')
+                      && input.required
+                      && badge?.textContent.trim() === '必填'
+                      && getComputedStyle(input).borderTopStyle === 'dashed'
+                    : !input.required
+                      && !group?.classList.contains('required-field')
+                      && !badge
+                      && getComputedStyle(input).borderTopStyle !== 'dashed';
                 });
-                const onlyThreeRequired = document.querySelectorAll('#wordForm .form-group.required-field').length === 3
-                  && document.querySelectorAll('#wordForm .required-badge').length === 3;
-                const optionalFieldsUnmarked = optionalInputs.every(input => {
-                  const group = input.closest('.form-group');
-                  return !input.required
-                    && !group?.classList.contains('required-field')
-                    && !group?.querySelector('.required-badge');
+                const markerCountsMatch = document.querySelectorAll('#wordForm .form-group.required-field').length === expectedRequiredIds.size
+                  && document.querySelectorAll('#wordForm .required-badge').length === expectedRequiredIds.size
+                  && document.querySelectorAll('#wordForm [required]').length === expectedRequiredIds.size;
+                const formerRequiredLabelsMatch = ['inputWord', 'inputMeaning', 'inputPartOfSpeech'].every(id => {
+                  const input = document.getElementById(id);
+                  const label = input?.closest('.form-group')?.querySelector(`label[for="${id}"]`);
+                  const shouldBeRequired = expectedRequiredIds.has(id);
+                  return Boolean(label)
+                    && (label.textContent.includes('*') === shouldBeRequired)
+                    && (Boolean(label.querySelector('.required-badge')) === shouldBeRequired);
                 });
+                const nativeValidationPolicy = form.noValidate === isWork;
                 const pronunciationNoteSingleLineAndEqualHeight = pronunciationNote.tagName === 'INPUT'
                   && pronunciationNote.type === 'text'
                   && Math.abs(pronunciationNote.getBoundingClientRect().height - reading.getBoundingClientRect().height) <= 1;
-                requiredInputs[0].focus();
-                const focusUsesSolidAccent = getComputedStyle(requiredInputs[0]).borderTopStyle === 'solid';
+                const focusTarget = document.getElementById('inputWord');
+                focusTarget.focus();
+                const focusUsesSolidAccent = isWork || getComputedStyle(focusTarget).borderTopStyle === 'solid';
+                const row = app.addExamplePairRow(null, false);
+                const exampleInputs = Array.from(row?.querySelectorAll('.example-pair-input') || []);
+                const manualExampleRequiredPolicy = exampleInputs.length === 2
+                  && exampleInputs.every(input => input.required === !isWork);
+                row?.remove();
+                app.renumberExamplePairRows();
                 reading.focus();
                 return {
                   requiredStylesVisible,
-                  onlyThreeRequired,
-                  optionalFieldsUnmarked,
+                  markerCountsMatch,
+                  formerRequiredLabelsMatch,
+                  nativeValidationPolicy,
                   pronunciationNoteSingleLineAndEqualHeight,
                   focusUsesSolidAccent,
+                  manualExampleRequiredPolicy,
                 };
-            """)
+            """, self.get_required_word_field_ids(filepath), lang_code == 'work', secondary_input_id or '')
             self.assert_true(
                 bool(required_field_visuals and all(required_field_visuals.values())),
-                f"[{lang_name}] 浏览器新增编辑弹窗-发音备注单行等高且三个必填字段提示清晰",
-                f"发音备注高度或必填胶囊、虚线边框、可选字段隔离存在异常: {required_field_visuals}",
+                f"[{lang_name}] 浏览器新增编辑弹窗-profile 必填策略、例句策略与发音备注样式一致",
+                f"发音备注高度、profile required/novalidate、必填胶囊/边框或动态例句 required 策略异常: {required_field_visuals}",
             )
+            if lang_code == 'work':
+                work_editor_contract = self.get_contract_language_profile(filepath).get('wordEditor') or {}
+                work_optional_entry_lifecycle = driver.execute_async_script("""
+                    const blankDisplayText = String(arguments[0] || '');
+                    const done = arguments[arguments.length - 1];
+                    (async () => {
+                      const app = window.app;
+                      const form = document.getElementById('wordForm');
+                      if (!app || !form) {
+                        done(null);
+                        return;
+                      }
+                      if (app._durableSnapshotQueue) await app._durableSnapshotQueue.catch(() => false);
+                      const originalWords = JSON.parse(JSON.stringify(app.words || []));
+                      const originalPending = JSON.parse(JSON.stringify(app.getPendingCloudChanges()));
+                      const originalStorage = SafeStorage.getPersistentItem(app.STORAGE_KEY);
+                      const originalState = {
+                        currentFilter: app.currentFilter,
+                        subFilter: app.subFilter,
+                        searchQuery: app.searchQuery,
+                        currentPage: app.currentPage,
+                        ratingSort: app.ratingSort,
+                        selectedTags: Array.from(app.selectedTags || []),
+                        selectedPartOfSpeech: Array.from(app.selectedPartOfSpeech || []),
+                        reviewList: Array.isArray(app.reviewList) ? [...app.reviewList] : [],
+                        currentReviewIndex: app.currentReviewIndex,
+                        reviewQuestionMode: app.reviewQuestionMode,
+                        reviewCurrentQuestionMode: app.reviewCurrentQuestionMode,
+                        reviewAnswerChecked: app.reviewAnswerChecked,
+                      };
+                      const originalIds = new Set(originalWords.map(word => String(word.id)));
+                      const clearDraft = () => {
+                        ['inputWord', 'inputReading', 'inputPronunciationNote', 'inputMeaning', 'inputEnMeaning', 'inputUserNote', 'inputPartOfSpeech']
+                          .forEach(id => {
+                            const input = document.getElementById(id);
+                            if (input) input.value = '';
+                          });
+                        document.querySelectorAll('#examplePairsEditor .example-pair-row').forEach(row => row.remove());
+                        app.renumberExamplePairRows();
+                        app.editingModalTags = [];
+                        app.editingModalRating = 0;
+                        app.editingModalMastered = false;
+                        app.editingModalSimilarWordIds = [];
+                        app.renderModalTags();
+                        app.renderModalDraftRating();
+                        app.renderModalDraftMastered();
+                        app.renderModalSelectedSimilarWords();
+                      };
+                      const allContentFieldsBlank = word => Boolean(word)
+                        && ['word', 'reading', 'pronunciationNote', 'meaning', 'enMeaning', 'partOfSpeech', 'userNote', 'example', 'exampleTrans']
+                          .every(field => word[field] === '')
+                        && Array.isArray(word.examples) && word.examples.length === 0
+                        && Array.isArray(word.tags) && word.tags.length === 0
+                        && Array.isArray(word.manualSimilarWordIds) && word.manualSimilarWordIds.length === 0
+                        && Array.isArray(word.autoSimilarWordIds) && word.autoSimilarWordIds.length === 0
+                        && word.mastered === false
+                        && Number(word.rating || 0) === 0;
+                      let result = null;
+                      try {
+                        app.currentFilter = 'all';
+                        app.subFilter = 'all';
+                        app.searchQuery = '';
+                        app.currentPage = 1;
+                        app.ratingSort = 'createdDesc';
+                        app.selectedTags = new Set();
+                        app.selectedPartOfSpeech = new Set();
+
+                        app.openWordModal();
+                        clearDraft();
+                        const firstBlankSaved = await app.commitWordModalDraftAndSave();
+                        if (app._durableSnapshotQueue) await app._durableSnapshotQueue.catch(() => false);
+                        let firstBlank = app.words.find(word => !originalIds.has(String(word.id)));
+                        const firstBlankShape = firstBlankSaved === true
+                          && Boolean(firstBlank?.id)
+                          && allContentFieldsBlank(firstBlank);
+                        const firstBlankId = String(firstBlank?.id || '');
+
+                        app.openWordModal(firstBlank);
+                        const pronunciationNoteInput = document.getElementById('inputPronunciationNote');
+                        if (pronunciationNoteInput) {
+                          pronunciationNoteInput.value = '仅用于空词性回归的发音备注';
+                          pronunciationNoteInput.dispatchEvent(new Event('input', {bubbles:true}));
+                        }
+                        app.editingModalTags = [...new Set([...(app.editingModalTags || []), '手工Tag', '发音'])];
+                        app.renderModalTags();
+                        const sourceOnlyRow = app.addExamplePairRow(null, false);
+                        const translationOnlyRow = app.addExamplePairRow(null, false);
+                        const sourceOnlyInput = sourceOnlyRow?.querySelector('.example-source-input');
+                        const sourceOnlyTranslation = sourceOnlyRow?.querySelector('.example-translation-input');
+                        const translationOnlySource = translationOnlyRow?.querySelector('.example-source-input');
+                        const translationOnlyInput = translationOnlyRow?.querySelector('.example-translation-input');
+                        if (sourceOnlyInput) sourceOnlyInput.value = '仅保留韩语原句';
+                        if (sourceOnlyTranslation) sourceOnlyTranslation.value = '';
+                        if (translationOnlySource) translationOnlySource.value = '';
+                        if (translationOnlyInput) translationOnlyInput.value = '仅保留中文译文';
+                        const sparseEditSaved = await app.commitWordModalDraftAndSave();
+                        if (app._durableSnapshotQueue) await app._durableSnapshotQueue.catch(() => false);
+                        const sparseSavedWord = app.words.find(word => String(word.id) === firstBlankId);
+                        const sparsePairsBeforeReload = app.getParsedExamples(sparseSavedWord);
+                        const emptyPartOfSpeechNotPromoted = sparseSavedWord?.partOfSpeech === ''
+                          && sparseSavedWord?.tags?.includes('手工Tag')
+                          && sparseSavedWord?.tags?.includes('发音');
+                        const singleSidedExamplesSaved = sparseEditSaved === true
+                          && sparsePairsBeforeReload.length === 2
+                          && sparsePairsBeforeReload[0]?.example === '仅保留韩语原句'
+                          && sparsePairsBeforeReload[0]?.trans === ''
+                          && sparsePairsBeforeReload[1]?.example === ''
+                          && sparsePairsBeforeReload[1]?.trans === '仅保留中文译文'
+                          && sparseSavedWord?.example === '仅保留韩语原句\\n'
+                          && sparseSavedWord?.exampleTrans === '\\n仅保留中文译文';
+
+                        app.words = [];
+                        app.loadData();
+                        firstBlank = app.words.find(word => String(word.id) === firstBlankId);
+                        const sparsePairsAfterReload = app.getParsedExamples(firstBlank);
+                        const singleSidedExamplesReloaded = sparsePairsAfterReload.length === 2
+                          && sparsePairsAfterReload[0]?.example === '仅保留韩语原句'
+                          && sparsePairsAfterReload[0]?.trans === ''
+                          && sparsePairsAfterReload[1]?.example === ''
+                          && sparsePairsAfterReload[1]?.trans === '仅保留中文译文'
+                          && firstBlank?.example === '仅保留韩语原句\\n'
+                          && firstBlank?.exampleTrans === '\\n仅保留中文译文';
+
+                        const countBeforeClearEdit = app.words.length;
+                        app.openWordModal(firstBlank);
+                        clearDraft();
+                        const clearEditSaved = await app.commitWordModalDraftAndSave();
+                        if (app._durableSnapshotQueue) await app._durableSnapshotQueue.catch(() => false);
+                        firstBlank = app.words.find(word => String(word.id) === firstBlankId);
+                        const clearEditKeptIdentity = clearEditSaved === true
+                          && app.words.length === countBeforeClearEdit
+                          && allContentFieldsBlank(firstBlank);
+                        const clearPendingFields = new Set(app.getPendingCloudChanges()?.[firstBlankId]?.fields || []);
+                        const emptyUpdatesTracked = ['word', 'reading', 'pronunciationNote', 'meaning', 'enMeaning', 'partOfSpeech', 'userNote', 'examples', 'tags']
+                          .every(field => clearPendingFields.has(field));
+
+                        app.openWordModal();
+                        clearDraft();
+                        const secondBlankSaved = await app.commitWordModalDraftAndSave();
+                        if (app._durableSnapshotQueue) await app._durableSnapshotQueue.catch(() => false);
+                        const newBlankWords = app.words.filter(word => !originalIds.has(String(word.id)) && allContentFieldsBlank(word));
+                        const newBlankIds = newBlankWords.map(word => String(word.id));
+                        const multipleBlankEntriesPreserved = secondBlankSaved === true
+                          && newBlankIds.length === 2
+                          && new Set(newBlankIds).size === 2
+                          && newBlankIds.includes(firstBlankId);
+
+                        const storedWords = JSON.parse(SafeStorage.getPersistentItem(app.STORAGE_KEY) || '[]');
+                        const storedBlankIds = storedWords
+                          .filter(word => newBlankIds.includes(String(word.id)) && allContentFieldsBlank(word))
+                          .map(word => String(word.id));
+                        const localStoragePersisted = storedBlankIds.length === 2;
+                        const durableSnapshot = await DurableStorage.getItem(app.STORAGE_KEY);
+                        const durableBlankIds = (durableSnapshot?.words || [])
+                          .filter(word => newBlankIds.includes(String(word.id)) && allContentFieldsBlank(word))
+                          .map(word => String(word.id));
+                        const indexedDbPersisted = durableBlankIds.length === 2;
+
+                        app.currentFilter = 'all';
+                        app.subFilter = 'all';
+                        app.searchQuery = '';
+                        app.currentPage = 1;
+                        app.ratingSort = 'createdDesc';
+                        app.selectedTags = new Set();
+                        app.selectedPartOfSpeech = new Set();
+                        app.renderWordList();
+                        const blankCard = Array.from(document.querySelectorAll('#wordList .word-card'))
+                          .find(card => String(card.dataset.id) === firstBlankId);
+                        const blankCardRendered = blankCard?.querySelector('.word-text')?.textContent.trim() === blankDisplayText
+                          && !blankCard.textContent.includes('undefined');
+                        app.showDetailModal(firstBlankId);
+                        const blankDetailRendered = document.getElementById('detailModal')?.classList.contains('active') === true
+                          && document.getElementById('detailWord')?.textContent.trim() === blankDisplayText
+                          && !document.getElementById('detailModal')?.textContent.includes('undefined');
+                        app.searchQuery = blankDisplayText.toLowerCase();
+                        const uiFallbackExcludedFromSearch = !app.getSearchFilteredWords().some(word => String(word.id) === firstBlankId);
+                        app.searchQuery = '';
+
+                        app.reviewList = [firstBlank];
+                        app.currentReviewIndex = 0;
+                        app.reviewQuestionMode = 'meaning-input';
+                        let reviewRenderError = '';
+                        try {
+                          app.renderCurrentCard();
+                        } catch (error) {
+                          reviewRenderError = String(error?.message || error);
+                        }
+                        const blankReviewRendered = !reviewRenderError
+                          && app.reviewCurrentQuestionMode === 'recognition'
+                          && document.getElementById('cardFrontWord')?.textContent.trim() === blankDisplayText;
+                        const uiFallbackNeverPersisted = app.words.find(word => String(word.id) === firstBlankId)?.word === ''
+                          && storedWords.find(word => String(word.id) === firstBlankId)?.word === ''
+                          && !storedWords.some(word => word.word === blankDisplayText);
+
+                        result = {
+                          firstBlankShape,
+                          emptyPartOfSpeechNotPromoted,
+                          singleSidedExamplesSaved,
+                          singleSidedExamplesReloaded,
+                          clearEditKeptIdentity,
+                          emptyUpdatesTracked,
+                          multipleBlankEntriesPreserved,
+                          localStoragePersisted,
+                          indexedDbPersisted,
+                          blankCardRendered,
+                          blankDetailRendered,
+                          uiFallbackExcludedFromSearch,
+                          blankReviewRendered,
+                          uiFallbackNeverPersisted,
+                        };
+                      } finally {
+                        if (app._durableSnapshotQueue) await app._durableSnapshotQueue.catch(() => false);
+                        app.words = originalWords;
+                        app.savePendingCloudChanges(originalPending);
+                        if (originalStorage === null) SafeStorage.removeItem(app.STORAGE_KEY);
+                        else SafeStorage.setItem(app.STORAGE_KEY, originalStorage);
+                        app.currentFilter = originalState.currentFilter;
+                        app.subFilter = originalState.subFilter;
+                        app.searchQuery = originalState.searchQuery;
+                        app.currentPage = originalState.currentPage;
+                        app.ratingSort = originalState.ratingSort;
+                        app.selectedTags = new Set(originalState.selectedTags);
+                        app.selectedPartOfSpeech = new Set(originalState.selectedPartOfSpeech);
+                        app.reviewList = originalState.reviewList;
+                        app.currentReviewIndex = originalState.currentReviewIndex;
+                        app.reviewQuestionMode = originalState.reviewQuestionMode;
+                        app.reviewCurrentQuestionMode = originalState.reviewCurrentQuestionMode;
+                        app.reviewAnswerChecked = originalState.reviewAnswerChecked;
+                        app.refreshWordFingerprints();
+                        await app.persistDurableSnapshot();
+                        app.closeWordModal();
+                        app.closeDetailModal();
+                        app.renderWordList();
+                        app.updateStats();
+                        app.openWordModal();
+                      }
+                      done(result);
+                    })().catch(error => done({error:String(error?.message || error), stack:String(error?.stack || '')}));
+                """, work_editor_contract.get('blankDisplayText'))
+                self.assert_true(
+                    bool(
+                        work_optional_entry_lifecycle
+                        and not work_optional_entry_lifecycle.get('error')
+                        and all(work_optional_entry_lifecycle.values())
+                    ),
+                    "[工作术语] 浏览器全字段可空-双空白稳定身份、清空编辑、单侧例句、耐久存储与三视图完整",
+                    f"WORK 全字段可空生命周期异常: {work_optional_entry_lifecycle}",
+                )
+            else:
+                required_blank_rejection = driver.execute_async_script("""
+                    const done = arguments[arguments.length - 1];
+                    (async () => {
+                      const app = window.app;
+                      const modal = document.getElementById('wordModal');
+                      if (!app || !modal) {
+                        done(null);
+                        return;
+                      }
+                      if (app._durableSnapshotQueue) await app._durableSnapshotQueue.catch(() => false);
+                      const originalWords = JSON.parse(JSON.stringify(app.words || []));
+                      const originalPending = JSON.parse(JSON.stringify(app.getPendingCloudChanges()));
+                      const originalStorage = SafeStorage.getPersistentItem(app.STORAGE_KEY);
+                      let result = null;
+                      try {
+                        app.openWordModal();
+                        ['inputWord', 'inputReading', 'inputPronunciationNote', 'inputMeaning', 'inputKrMeaning', 'inputUserNote', 'inputPartOfSpeech']
+                          .forEach(id => {
+                            const input = document.getElementById(id);
+                            if (input) input.value = '';
+                          });
+                        document.querySelectorAll('#examplePairsEditor .example-pair-row').forEach(row => row.remove());
+                        app.renumberExamplePairRows();
+                        app.editingModalTags = [];
+                        app.editingModalRating = 0;
+                        app.editingModalMastered = false;
+                        app.editingModalSimilarWordIds = [];
+                        const beforeCount = app.words.length;
+                        const beforeStorage = SafeStorage.getPersistentItem(app.STORAGE_KEY);
+                        const saved = await app.commitWordModalDraftAndSave();
+                        result = {
+                          rejected: saved === false,
+                          countUnchanged: app.words.length === beforeCount,
+                          storageUnchanged: SafeStorage.getPersistentItem(app.STORAGE_KEY) === beforeStorage,
+                          modalKeptOpen: modal.classList.contains('active'),
+                          requiredToastShown: document.getElementById('toast')?.textContent.includes('请填写') === true,
+                        };
+                      } finally {
+                        app.words = originalWords;
+                        app.savePendingCloudChanges(originalPending);
+                        if (originalStorage === null) SafeStorage.removeItem(app.STORAGE_KEY);
+                        else SafeStorage.setItem(app.STORAGE_KEY, originalStorage);
+                        app.refreshWordFingerprints();
+                        await app.persistDurableSnapshot();
+                        app.closeWordModal();
+                        app.renderWordList();
+                        app.updateStats();
+                        app.openWordModal();
+                      }
+                      done(result);
+                    })().catch(error => done({error:String(error?.message || error)}));
+                """)
+                self.assert_true(
+                    bool(
+                        required_blank_rejection
+                        and not required_blank_rejection.get('error')
+                        and all(required_blank_rejection.values())
+                    ),
+                    f"[{lang_name}] 浏览器必填回归-完全空白新增仍被拒绝且不污染存储",
+                    f"KR/JP/EN 三必填保存拦截失效: {required_blank_rejection}",
+                )
             pronunciation_tag_live_preview = driver.execute_script("""
                 const app = window.app;
                 const input = document.getElementById('inputPronunciationNote');
@@ -8073,9 +8626,21 @@ class VocabAppTester:
                 if (missingTranslation) missingTranslation.value = '';
                 document.getElementById('saveWordBtn')?.click();
                 await new Promise(resolve => setTimeout(resolve, 0));
-                const incompleteRejected = JSON.stringify(app.words[wordIndex].examples) === beforeIncompleteSave
-                  && modal?.classList.contains('active') === true
-                  && detailModal?.classList.contains('active') === false;
+                const allowsSingleSidedManualExample = app.RESOURCE_LANGUAGE === 'work';
+                let incompletePolicySatisfied = false;
+                if (allowsSingleSidedManualExample) {
+                  const partialPairs = app.getParsedExamples(app.words[wordIndex]);
+                  incompletePolicySatisfied = partialPairs.length === expectedPairs.length
+                    && partialPairs[1]?.example === expectedPairs[1]?.example
+                    && partialPairs[1]?.trans === ''
+                    && modal?.classList.contains('active') === false
+                    && detailModal?.classList.contains('active') === true;
+                  document.getElementById('detailEditBtn')?.click();
+                } else {
+                  incompletePolicySatisfied = JSON.stringify(app.words[wordIndex].examples) === beforeIncompleteSave
+                    && modal?.classList.contains('active') === true
+                    && detailModal?.classList.contains('active') === false;
+                }
 
                 app.addExamplePairRow();
                 activeRows = Array.from(document.querySelectorAll('#examplePairsEditor .example-pair-row'));
@@ -8159,7 +8724,7 @@ class VocabAppTester:
                 app.closeDetailModal();
                 return {
                   editModalOpened, detailHiddenWhileEditing, returnContextCaptured, cancelReturnedToDetail,
-                  reopenedFromDetail, sharedControlsVisible, sharedValuesLoaded, allExistingRowsLoaded, existingPairsLoaded, incompleteRejected,
+                  reopenedFromDetail, sharedControlsVisible, sharedValuesLoaded, allExistingRowsLoaded, existingPairsLoaded, incompletePolicySatisfied,
                   appendedRowAdded, failedSaveKeptDraft, failedSaveReported, structuredSaved, tagsPreserved, legacySaved,
                   userEditProtected, modalClosedAfterSave, persisted,
                   saveReturnedToDetail, listPreviewUpdated, detailShowsAllPairs, reviewShowsAllPairs
