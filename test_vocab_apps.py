@@ -4,8 +4,8 @@
 ===============================================================================
 单词本自动化测试脚本 (test_vocab_apps.py)
 ===============================================================================
-用途: 对 standalone_kr_vocab.html (韩语)、standalone_jp_vocab.html (日语) 和
-     standalone_en_vocab.html (英语)
+用途: 对 standalone_kr_vocab.html (韩语)、standalone_jp_vocab.html (日语)、
+     standalone_en_vocab.html (英语) 和 standalone_work_vocab.html (工作术语)
      进行 UI 布局、Header 按钮点击、DOM 节点、事件绑定、DOM 空安全、筛选联动、卡片复习纵向绝对撑满及全量卡片宽度的自动化断言测试。
 
 触发方式: 当用户输入 "单词本自动化测试" 或 "note auto test" 时自动运行此脚本。
@@ -29,12 +29,14 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 KR_FILE = str(PROJECT_ROOT / "standalone_kr_vocab.html")
 JP_FILE = str(PROJECT_ROOT / "standalone_jp_vocab.html")
 EN_FILE = str(PROJECT_ROOT / "standalone_en_vocab.html")
+WORK_FILE = str(PROJECT_ROOT / "standalone_work_vocab.html")
 SUPABASE_SQL_FILE = str(PROJECT_ROOT / "supabase_vocab_sync.sql")
 
 LANGUAGE_PROFILES = {
-    "韩语": {"code": "kr", "app_class": "KrVocabApp", "ocr": "['kor', 'chi_sim']", "tts": "ko-KR", "kr_meaning": False, "source_label": "韩中例句"},
-    "日语": {"code": "jp", "app_class": "JpVocabApp", "ocr": "['jpn', 'chi_sim']", "tts": "ja-JP", "kr_meaning": True, "source_label": "日中例句"},
-    "英语": {"code": "en", "app_class": "EnVocabApp", "ocr": "['eng', 'chi_sim']", "tts": "en-US", "kr_meaning": True, "source_label": "英中例句"},
+    "韩语": {"code": "kr", "app_class": "KrVocabApp", "ocr": "['kor', 'chi_sim']", "tts": "ko-KR", "secondary_field": None, "secondary_title": None, "secondary_input_id": None, "secondary_option_id": None, "secondary_badges": (), "source_label": "韩中例句", "expected_taxonomy_datasets": 2, "document_title": "卡欧随身韩语单词本 KR v5.0", "app_title": "卡欧每天学KR💪", "search_hint": "搜索韩语单词、发音或中文释义..."},
+    "日语": {"code": "jp", "app_class": "JpVocabApp", "ocr": "['jpn', 'chi_sim']", "tts": "ja-JP", "secondary_field": "krMeaning", "secondary_title": "韩文释义", "secondary_input_id": "inputKrMeaning", "secondary_option_id": "excelExportKrMeaningOption", "secondary_badges": ("kr-meaning-badge", "kr-badge"), "source_label": "日中例句", "expected_taxonomy_datasets": 3, "document_title": "卡欧随身日语单词本 JP v5.0", "app_title": "卡欧每天学JP💪", "search_hint": "搜索日语单词、假名、中文或韩文释义..."},
+    "英语": {"code": "en", "app_class": "EnVocabApp", "ocr": "['eng', 'chi_sim']", "tts": "en-US", "secondary_field": "krMeaning", "secondary_title": "韩文释义", "secondary_input_id": "inputKrMeaning", "secondary_option_id": "excelExportKrMeaningOption", "secondary_badges": ("kr-meaning-badge", "kr-badge"), "source_label": "英中例句", "expected_taxonomy_datasets": 3, "document_title": "卡欧随身英语单词本 EN v5.0", "app_title": "卡欧每天学EN💪", "search_hint": "搜索英语单词、音标、中文或韩文释义..."},
+    "工作术语": {"code": "work", "app_class": "WorkVocabApp", "ocr": "['kor', 'chi_sim']", "tts": "ko-KR", "secondary_field": "enMeaning", "secondary_title": "英文释义", "secondary_input_id": "inputEnMeaning", "secondary_option_id": "excelExportEnMeaningOption", "secondary_badges": ("en-meaning-badge", "en-badge"), "source_label": "韩中例句", "expected_taxonomy_datasets": 3, "document_title": "卡欧随身韩语 IT 术语单词本 WORK v5.0", "app_title": "卡欧每天学WORK💪", "search_hint": "搜索韩语 IT 术语、发音、中文或英文释义..."},
 }
 
 class VocabAppTester:
@@ -64,6 +66,32 @@ class VocabAppTester:
 
         with open(filepath, 'r', encoding='utf-8') as f:
             content = f.read()
+
+        profile = LANGUAGE_PROFILES[lang_name]
+        lang_code = profile["code"]
+        secondary_field = profile["secondary_field"]
+        secondary_title = profile["secondary_title"]
+        secondary_input_id = profile["secondary_input_id"]
+        secondary_option_id = profile["secondary_option_id"]
+        identity_contract = all(token in content for token in (
+            f"class {profile['app_class']}",
+            f"this.RESOURCE_LANGUAGE = '{lang_code}';",
+            f"createSupabaseSyncMethods('{lang_code}')",
+            f"<title>{profile['document_title']}</title>",
+            f'<meta name="apple-mobile-web-app-title" content="{profile["app_title"]}">',
+            f'<span>{profile["app_title"]}</span>',
+        ))
+        self.assert_true(identity_contract, f"[{lang_name}] 应用身份-文件标题、应用类与语言分区一致", "标题、应用类、RESOURCE_LANGUAGE 或同步语言代码不符合 profile")
+        if secondary_field:
+            secondary_identity = all(token in content for token in (
+                secondary_field,
+                f'id="{secondary_input_id}"',
+                f'id="{secondary_option_id}"',
+                secondary_title,
+            ))
+            if lang_code == 'work':
+                secondary_identity = secondary_identity and 'id="inputKrMeaning"' not in content
+            self.assert_true(secondary_identity, f"[{lang_name}] 第二释义-profile 字段、编辑器与导出入口一致", "第二释义字段或 DOM 仍沿用错误语言")
 
         # ---------------------------------------------------------------------
         # 测试点 1: Header 顶部图标按钮点击兜底测试 (Header Actions Buttons)
@@ -256,14 +284,20 @@ class VocabAppTester:
         explicit_error = "PGRST205" in content and "supabase_vocab_sync.sql" in content and "云同步失败" in content
         self.assert_true(explicit_error, f"[{lang_name}] 云同步-缺表/断网/鉴权失败显式提示", "云端异常仍可能被误报为已经同步成功")
 
-        profile = LANGUAGE_PROFILES[lang_name]
-        lang_code = profile["code"]
-        other_langs = {"kr", "jp", "en"} - {lang_code}
-        storage_isolation = f"k.startsWith('evie_{lang_code}_')" in content and all(f"k.startsWith('evie_{other}_')" not in content for other in other_langs)
-        self.assert_true(storage_isolation, f"[{lang_name}] 本地存储-KR/JP/EN 清理范围隔离", "当前页面可能误删另一语言页面的 localStorage 数据")
+        other_langs = {"kr", "jp", "en", "work"} - {lang_code}
+        storage_isolation = all(token in content for token in (
+            f"this.STORAGE_KEY = 'evie_{lang_code}_vocab_data_v5000'",
+            f"this.DELETED_KEY = 'evie_{lang_code}_vocab_deleted_v1'",
+            f"k.startsWith('evie_{lang_code}_')",
+        )) and all(
+            f"k.startsWith('evie_{other}_')" not in content
+            and f"this.STORAGE_KEY = 'evie_{other}_vocab_data_v5000'" not in content
+            for other in other_langs
+        )
+        self.assert_true(storage_isolation, f"[{lang_name}] 本地存储-KR/JP/EN/WORK 主数据、墓碑与清理范围隔离", "当前页面的存储键或清理逻辑可能复用/误删另一语言页面数据")
 
         mirrored_mixin = f"Object.assign({profile['app_class']}.prototype, createSupabaseSyncMethods('{lang_code}'))" in content
-        self.assert_true(mirrored_mixin, f"[{lang_name}] 云同步-语言隔离且三端共用镜像同步引擎", "同步引擎未正确挂载到当前语言应用")
+        self.assert_true(mirrored_mixin, f"[{lang_name}] 云同步-语言隔离且四端共用镜像同步引擎", "同步引擎未正确挂载到当前语言应用")
 
         btn_theme_toggle = bool(re.search(r'id="themeToggleBtn"[^>]*onclick="[^"]*toggleTheme', content))
         self.assert_true(btn_theme_toggle, f"[{lang_name}] Header-🌙/☀️主题切换按钮兜底点击", "themeToggleBtn 缺少行内 toggleTheme 兜底绑定")
@@ -284,25 +318,43 @@ class VocabAppTester:
             "资料库/Excel 导入/Excel 导出/新增按钮缺失，或没有按规定顺序排列",
         )
 
+        secondary_default_columns = (
+            f"? ['word', 'partOfSpeech', 'meaning', '{secondary_field}', 'example']"
+            if secondary_field else None
+        )
+        secondary_allowed_columns = (
+            f"new Set(['word', 'partOfSpeech', 'meaning', '{secondary_field}', 'example', 'reading', 'pronunciationNote', 'userNote', 'similarWords'])"
+            if secondary_field else None
+        )
+        secondary_flag = {'jp': 'isJapanese', 'en': 'isEnglish', 'work': 'isWork'}.get(lang_code)
+        excel_secondary_contract = True
+        if secondary_field:
+            excel_secondary_contract = all(token in content for token in (
+                f'value="{secondary_field}"',
+                f'id="{secondary_option_id}"',
+                secondary_default_columns,
+                secondary_allowed_columns,
+                f"title: '{secondary_title}'",
+                f"if ({secondary_flag}) definitions.push({{ key: '{secondary_field}', title: '{secondary_title}' }})",
+                f"target.{secondary_field} = value.trim()",
+            ))
+
         excel_export_contract = all(token in content for token in (
             'id="excelExportModal"', 'id="excelExportScopeGrid"',
             'value="all"', 'value="learning"', 'value="mastered"', 'value="tags"', 'value="ratings"',
             'id="excelExportTagPanel"', 'id="excelExportTagList"',
             'id="excelExportRatingPanel"', 'id="excelExportRatingList"',
             'id="excelExportColumnsPanel"', 'name="excelExportColumn"',
-            'value="word"', 'value="partOfSpeech"', 'value="meaning"', 'value="krMeaning"', 'value="example"',
+            'value="word"', 'value="partOfSpeech"', 'value="meaning"', 'value="example"',
             'value="reading"', 'value="pronunciationNote"', 'value="userNote"', 'value="similarWords"',
             'id="confirmExcelExportBtn"', 'exportSelectedWordsToExcel()',
             "new Set(['all', 'learning', 'mastered', 'tags', 'ratings'])",
             "this.excelExportTags.size === 0", "some(tag => selected.has(",
             "this.excelExportRatings.size === 0",
             "this.excelExportRatings.has(this.normalizeExcelExportRating(word?.rating))",
-            "? ['word', 'partOfSpeech', 'meaning', 'krMeaning', 'example']",
-            "new Set(['word', 'partOfSpeech', 'meaning', 'krMeaning', 'example', 'reading', 'pronunciationNote', 'userNote', 'similarWords'])",
             "this.excelExportSelectedColumns.size === 0", "请至少选择一个导出列",
             "const firstExample = this.getParsedExamples(word)[0]",
-            f"{'isEnglish' if lang_code == 'en' else 'isJapanese'} ? '中文释义' : '中文意思'", "title: '韩文释义'",
-            f"{'isEnglish' if lang_code == 'en' else 'isJapanese'} ? '{'英中例句' if lang_code == 'en' else '日中例句'}' : '韩中例句'",
+            profile['source_label'],
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             "window.showSaveFilePicker", "await fileHandle.createWritable()",
             "浏览器默认下载位置",
@@ -312,7 +364,7 @@ class VocabAppTester:
             '<b/><color rgb="FFFFFFFF"/>', '<fgColor rgb="FFD946EF"/>',
             'wrapText="1"', '.xlsx`',
             "rowIndex === 0 ? '__EVIE_WORD_ID__'", 'hidden="1"',
-        )) and 'excelExportChooseLocation' not in content and 'excel-export-save-location' not in content
+        )) and excel_secondary_contract and 'excelExportChooseLocation' not in content and 'excel-export-save-location' not in content
         self.assert_true(
             excel_export_contract,
             f"[{lang_name}] Excel 导出-筛选、语言列自选、相近词精简内容、自动保存位置且无可见开关及离线 XLSX 完整",
@@ -324,13 +376,12 @@ class VocabAppTester:
             "importVocabularyExcelFile(event)", "readVocabularyXlsxEntries(file)",
             "parseVocabularyWorksheetRows(sheetXml, sharedStringsXml = '')", "prepareVocabularyExcelImport(rows)",
             "const stableIdMarker = '__EVIE_WORD_ID__'", "旧版文件没有词条标识时，第一列表头必须保持为“单词”",
-            f"if ({'isEnglish' if lang_code == 'en' else 'isJapanese'}) definitions.push({{ key: 'krMeaning', title: '韩文释义' }})", "target.krMeaning = value.trim()",
             "第一行字段名称被修改、重复或顺序不正确", "this.saveLocalVersionUndoSnapshot('Excel 导入')",
             "this.markPendingCloudChanges(plan.changedIds, plan.changedAt, 'user', plan.changedFieldsById)",
             "await this.confirmLastSaveDataDurableFallback()", "await this.discardCloudSyncUndoSnapshot(snapshotId)",
             "cloud: { rows: [], revision: this.getCloudBaselineRevision(), available: false }",
             "此版本只记录了本浏览器状态，不能恢复云端",
-        ))
+        )) and excel_secondary_contract
         self.assert_true(
             excel_import_contract,
             f"[{lang_name}] Excel 回导-严格表头、稳定 ID、差异覆盖、导入前版本与失败回滚完整",
@@ -1141,7 +1192,7 @@ class VocabAppTester:
 
         taxonomy_data_valid = True
         taxonomy_dataset_count = 0
-        for taxonomy_match in re.finditer(r'(?:const samples|var fallbackWords|window\.(?:JP|EN)_NOTE_ADDITIONS) = (\[.*?\]);', content, re.DOTALL):
+        for taxonomy_match in re.finditer(r'(?:const samples|var fallbackWords|window\.(?:JP|EN|WORK)_NOTE_ADDITIONS) = (\[.*?\]);', content, re.DOTALL):
             try:
                 taxonomy_cards = json.loads(taxonomy_match.group(1), strict=False)
                 taxonomy_dataset_count += 1
@@ -1157,7 +1208,7 @@ class VocabAppTester:
                     taxonomy_data_valid = False
             except Exception:
                 taxonomy_data_valid = False
-        expected_taxonomy_datasets = 3 if profile["kr_meaning"] else 2
+        expected_taxonomy_datasets = profile["expected_taxonomy_datasets"]
         taxonomy_data_valid = taxonomy_data_valid and taxonomy_dataset_count == expected_taxonomy_datasets
         self.assert_true(taxonomy_data_valid, f"[{lang_name}] 数据迁移-主数据与失效保护数据全量具备独立词性且 Tag 不重复词性", "samples、fallbackWords 或追加数据中仍有首个 Tag 未迁入 partOfSpeech")
 
@@ -1951,15 +2002,20 @@ class VocabAppTester:
         list_actions_start = content.find('<div class="word-header-actions">', list_header_start, list_pronunciation_row_start)
         list_reading_pos = content.find('${w.reading ? `<span class="word-reading">', list_pronunciation_row_start, list_pronunciation_row_end)
         list_meaning_pos = content.find('<div class="word-meaning">', list_pronunciation_row_end)
-        jp_badge_stays_in_title = True
-        if profile["kr_meaning"]:
-            jp_badge_pos = content.find('${w.krMeaning ? `<span class="kr-meaning-badge">', list_title_start, list_pronunciation_row_start)
-            jp_badge_stays_in_title = list_title_start < jp_badge_pos < list_actions_start
+        secondary_badge_stays_in_title = True
+        if secondary_field:
+            title_badge_class = profile["secondary_badges"][0]
+            secondary_badge_pos = content.find(
+                f'${{w.{secondary_field} ? `<span class="{title_badge_class}">',
+                list_title_start,
+                list_pronunciation_row_start,
+            )
+            secondary_badge_stays_in_title = list_title_start < secondary_badge_pos < list_actions_start
         list_pronunciation_dedicated_row = (
             list_header_start >= 0
             and list_header_start < list_title_start < list_actions_start < list_header_end < list_pronunciation_row_start
             and list_pronunciation_row_start < list_reading_pos < list_controls_pos < list_pronunciation_row_end < list_meaning_pos
-            and jp_badge_stays_in_title
+            and secondary_badge_stays_in_title
             and bool(re.search(r'\.word-pronunciation-row\s*\{[^}]*gap:\s*8px;[^}]*width:\s*100%;[^}]*margin-bottom:\s*6px;', content, re.S))
             and bool(re.search(r'\.word-card-pronunciation-note-add-btn\s*\{[^}]*margin-left:\s*0;', content, re.S))
         )
@@ -2580,6 +2636,38 @@ class VocabAppTester:
                 en_retirement_error,
             )
 
+        if lang_code == 'work':
+            work_empty_default_ok = False
+            work_empty_error = ''
+            try:
+                import json
+                samples_data = json.loads(samples_m.group(1), strict=False) if samples_m else None
+                fallback_data = json.loads(fallback_m.group(1), strict=False) if fallback_m else None
+                contract = json.loads((PROJECT_ROOT / 'config' / 'quality-contract.json').read_text(encoding='utf-8'))
+                work_profile = contract['languageProfiles']['standalone_work_vocab.html']
+                word_list_start = content.index('<div id="wordList" class="word-list">')
+                pagination_start = content.index('<div id="paginationBar"', word_list_start)
+                static_word_list = content[word_list_start:pagination_start]
+                work_empty_default_ok = (
+                    samples_data == []
+                    and fallback_data == []
+                    and int(count_all_m.group(1)) == 0
+                    and int(count_learning_m.group(1)) == 0
+                    and 'class="word-card"' not in static_word_list
+                    and work_profile.get('builtInWordCount') == 0
+                    and work_profile.get('intentionalEmpty') is True
+                    and 'window.WORK_NOTE_ADDITIONS = []' in content
+                )
+                if not work_empty_default_ok:
+                    work_empty_error = 'samples/fallback/静态卡片/统计/契约 intentionalEmpty 或 WORK 数据集声明不完整'
+            except Exception as err:
+                work_empty_error = f'解析 WORK 空词库契约失败: {err}'
+            self.assert_true(
+                work_empty_default_ok,
+                '[工作术语] 默认数据-空库、静态统计与 intentionalEmpty 契约一致',
+                work_empty_error,
+            )
+
         # ---------------------------------------------------------------------
         # 测试点 42A: 非空浏览器缓存也必须合并新版内置词条，并尊重用户删除记录
         # ---------------------------------------------------------------------
@@ -2979,82 +3067,79 @@ class VocabAppTester:
         # ---------------------------------------------------------------------
         # 触发语言专属特有检测点
         # ---------------------------------------------------------------------
-        if profile["kr_meaning"]:
-            self.test_kr_meaning_specific(content, lang_name)
+        if profile["secondary_field"]:
+            self.test_secondary_meaning_specific(content, lang_name)
 
-    def test_kr_meaning_specific(self, content, lang_name):
+    def test_secondary_meaning_specific(self, content, lang_name):
         profile = LANGUAGE_PROFILES[lang_name]
         language_label = f"{lang_name}专属"
+        field = profile["secondary_field"]
+        title = profile["secondary_title"]
+        input_id = profile["secondary_input_id"]
+        title_badge, compact_badge = profile["secondary_badges"]
+        field_pascal = field[0].upper() + field[1:]
+        field_variable = field[0].lower() + field[1:]
         print("\n  --------------------------------------------------")
-        print(f"  >>> [{language_label}特有测试项] 针对韩文对应表达 (krMeaning) 进行深度检测...")
+        print(f"  >>> [{language_label}特有测试项] 针对第二释义 ({field}) 进行深度检测...")
         print("  --------------------------------------------------")
 
-        # JP 测试点 1: CSS 包含 .kr-badge 专属韩文释义徽章样式
-        has_kr_badge_css = '.kr-badge' in content and 'background:' in content
-        self.assert_true(has_kr_badge_css, "[日语专属] 样式-.kr-badge 专属韩文释义徽章 CSS 配置", "缺少 .kr-badge 样式规则")
+        has_secondary_badge_css = f'.{compact_badge}' in content and f'.{title_badge}' in content and 'background:' in content
+        self.assert_true(has_secondary_badge_css, f"[{language_label}] 样式-第二释义 Badge CSS 配置", f"缺少 {compact_badge}/{title_badge} 样式规则")
 
-        # JP 测试点 2: 单词列表卡片 .word-meaning 中支持条件渲染 krMeaning 徽章
-        has_list_kr_badge = 'krMeaning' in content and 'class="kr-badge"' in content
-        self.assert_true(has_list_kr_badge, "[日语专属] 结构-单词列表 .word-meaning 中支持渲染 krMeaning 韩文表达徽章", "renderWordList 模版中缺少 krMeaning 的 kr-badge 条件渲染")
+        has_list_secondary_badge = field in content and f'class="{title_badge}"' in content
+        self.assert_true(has_list_secondary_badge, f"[{language_label}] 结构-列表标题支持渲染 {field}", f"renderWordList 模版中缺少 {field} 的第二释义 Badge")
 
-        # JP 测试点 3: 详情弹窗 detailMeaning & 复习背面 cardBackMeaning 支持 krMeaning 动态渲染
-        has_detail_kr_badge = 'detailMeaning' in content and 'cardBackMeaning' in content and 'word.krMeaning' in content
-        self.assert_true(has_detail_kr_badge, "[日语专属] 交互-详情弹窗与复习卡片背面支持 krMeaning 韩文对应表达展示", "showDetailModal 或 renderCurrentCard 中缺少 word.krMeaning 节点渲染")
+        has_detail_secondary_badge = 'detailMeaning' in content and 'cardBackMeaning' in content and f'word.{field}' in content
+        self.assert_true(has_detail_secondary_badge, f"[{language_label}] 交互-详情与复习背面展示 {field}", f"showDetailModal 或 renderCurrentCard 中缺少 word.{field}")
 
-        # JP 测试点 4: 相近表达推荐芯片中渲染 krMeaning 徽章
-        has_similar_kr_badge = 'renderSimilarBlockHtml' in content and 'w.krMeaning' in content
-        self.assert_true(has_similar_kr_badge, "[日语专属] 交互-相近/近义表达推荐芯片包含 krMeaning 展示", "renderSimilarBlockHtml 中缺少 w.krMeaning 展示")
+        has_similar_secondary_badge = 'renderSimilarBlockHtml' in content and f'w.{field}' in content
+        self.assert_true(has_similar_secondary_badge, f"[{language_label}] 交互-相近表达卡片包含 {field}", f"renderSimilarBlockHtml 中缺少 w.{field} 展示")
 
-        # JP 测试点 5: 样本数据集 samples 中全量包含 krMeaning 韩文对应表达字段
         m = re.search(r'const samples = (\[.*?\]);', content, re.DOTALL)
-        jp_kr_meaning_complete = True
+        secondary_meaning_complete = True
         if m:
             try:
                 import json
                 samples_data = json.loads(m.group(1), strict=False)
-                for idx, item in enumerate(samples_data):
-                    kr_m = item.get('krMeaning', '')
-                    if not kr_m:
-                        jp_kr_meaning_complete = False
-                        print(f"  ⚠️ [日语专属] 发现缺失 krMeaning 韩文表达的卡片: ID={item.get('id')} Word={item.get('word')}")
+                for item in samples_data:
+                    if not item.get(field, ''):
+                        secondary_meaning_complete = False
+                        print(f"  ⚠️ [{language_label}] 发现缺失 {field} 的卡片: ID={item.get('id')} Word={item.get('word')}")
             except Exception as err:
-                print(f"  ⚠️ [日语专属] 解析 samples JSON 失败: {err}")
+                secondary_meaning_complete = False
+                print(f"  ⚠️ [{language_label}] 解析 samples JSON 失败: {err}")
 
-        self.assert_true(jp_kr_meaning_complete, "[日语专属] 数据集-全量日语样本卡片 100% 覆盖 krMeaning 韩文对应表达", "存在未包含 krMeaning 韩文对应表达的硬编码日语卡片")
+        self.assert_true(secondary_meaning_complete, f"[{language_label}] 数据集-非空内置卡片全量覆盖 {field}", f"存在未包含 {field} 的内置卡片")
 
-        # JP 测试点 6: 日语语音发音 (speakWord) 正确配置 utterance.lang = 'ja-JP'
         has_expected_tts = f"utterance.lang = '{profile['tts']}';" in content
         self.assert_true(has_expected_tts, f"[{language_label}] 语音-speakWord 发音引擎语言设置为 {profile['tts']}", f"utterance.lang 未设置为 {profile['tts']}，导致发音引擎失效或读错")
 
-        # JP 测试点 7: 编辑弹窗可回填并保存韩文对应释义
-        editable_kr_meaning = all(token in content for token in (
-            '<label class="form-label" for="inputKrMeaning">韩文释义</label>',
-            'id="inputKrMeaning"',
-            "const krMeaningInput = document.getElementById('inputKrMeaning');",
-            "krMeaningInput.value = word.krMeaning || '';",
-            "const krMeaning = String(draft.krMeaning || '').trim();",
-            'krMeaning,',
+        editable_secondary_meaning = all(token in content for token in (
+            f'<label class="form-label" for="{input_id}">{title}</label>',
+            f'id="{input_id}"',
+            f"const {field_variable}Input = document.getElementById('{input_id}');",
+            f"{field_variable}Input.value = word.{field} || '';",
+            f"const {field_variable} = String(draft.{field} || '').trim();",
+            f'{field},',
         ))
-        self.assert_true(editable_kr_meaning, "[日语专属] 编辑弹窗-韩文释义字段支持回填、修改、清空与保存", "日语编辑弹窗缺少 inputKrMeaning，或 krMeaning 未接入回填/保存流程")
+        self.assert_true(editable_secondary_meaning, f"[{language_label}] 编辑弹窗-{title}支持回填、修改、清空与保存", f"编辑弹窗缺少 {input_id}，或 {field} 未接入回填/保存流程")
 
-        # JP 测试点 8: 主搜索框支持按韩文释义 krMeaning 精确过滤
         search_method_match = re.search(
             r'getSearchFilteredWords\(\)\s*\{(.*?)\n\s*\}\s*\n\s*/\*',
             content,
             re.DOTALL,
         )
         search_method = search_method_match.group(1) if search_method_match else ''
-        searches_kr_meaning = all(token in search_method for token in (
-            'const matchKrMeaning = w.krMeaning',
-            'w.krMeaning.toLowerCase().includes(q)',
-            'matchMeaning || matchKrMeaning',
+        searches_secondary_meaning = all(token in search_method for token in (
+            f'const match{field_pascal} = w.{field}',
+            f'w.{field}.toLowerCase().includes(q)',
+            f'matchMeaning || match{field_pascal}',
         ))
-        expected_hint = '搜索日语单词、假名、中文或韩文释义...' if lang_name == '日语' else '搜索英语单词、音标、中文或韩文释义...'
-        search_hint_mentions_korean = f'placeholder="{expected_hint}"' in content
+        search_hint_mentions_secondary = f'placeholder="{profile["search_hint"]}"' in content
         self.assert_true(
-            searches_kr_meaning and search_hint_mentions_korean,
-            "[日语专属] 主搜索-支持按 krMeaning 韩文释义筛选日语卡片",
-            "JP getSearchFilteredWords 未将 krMeaning 纳入匹配，或搜索提示未说明支持韩文释义",
+            searches_secondary_meaning and search_hint_mentions_secondary,
+            f"[{language_label}] 主搜索-支持按 {field} 筛选卡片",
+            f"getSearchFilteredWords 未将 {field} 纳入匹配，或搜索提示未说明支持{title}",
         )
 
     def test_browser_interactions(self, filepath, lang_name):
@@ -3067,8 +3152,11 @@ class VocabAppTester:
         browser_profile = None
         profile = LANGUAGE_PROFILES[lang_name]
         lang_code = profile["code"]
-        other_lang = next(iter({"kr", "jp", "en"} - {lang_code}))
-        has_kr_meaning = bool(profile["kr_meaning"])
+        other_lang = next(iter({"kr", "jp", "en", "work"} - {lang_code}))
+        secondary_field = profile["secondary_field"]
+        secondary_title = profile["secondary_title"]
+        secondary_input_id = profile["secondary_input_id"]
+        has_secondary_meaning = bool(secondary_field)
         try:
             from selenium import webdriver
             from selenium.webdriver.chrome.options import Options
@@ -3103,6 +3191,62 @@ class VocabAppTester:
                 EC.presence_of_element_located((By.CSS_SELECTOR, '#wordList .word-card, #wordList .empty-state'))
             )
             time.sleep(0.5)
+
+            if lang_code == 'work':
+                work_initial_empty = driver.execute_script("""
+                    const app = window.app;
+                    const stored = JSON.parse(localStorage.getItem(app?.STORAGE_KEY) || '[]');
+                    return Boolean(app)
+                      && app.constructor?.name === 'WorkVocabApp'
+                      && app.RESOURCE_LANGUAGE === 'work'
+                      && Array.isArray(app.words)
+                      && app.words.length === 0
+                      && Array.isArray(stored)
+                      && stored.length === 0
+                      && Number(document.getElementById('count-all')?.textContent) === 0
+                      && Number(document.getElementById('count-learning')?.textContent) === 0
+                      && Boolean(document.querySelector('#wordList .empty-state'));
+                """)
+                self.assert_true(
+                    work_initial_empty,
+                    '[工作术语] 浏览器空词库-首次打开保持独立 0 条并显示明确空状态',
+                    'WORK 首次打开包含内置词、复用了其他语言存储、统计不为 0 或没有空状态',
+                )
+                driver.execute_script("""
+                    const app = window.app;
+                    const now = Date.now();
+                    app.words = Array.from({length:60}, (_, index) => {
+                      const number = index + 1;
+                      return {
+                        id:`work_browser_fixture_${number}`,
+                        word:`워크용어${number}`,
+                        reading:`[워크용어${number}]`,
+                        pronunciationNote:number % 3 === 0 ? `발음 메모 ${number}` : '',
+                        meaning:`n. 工作术语浏览器测试释义 ${number}`,
+                        enMeaning:`work term ${number}`,
+                        partOfSpeech:number % 2 === 0 ? '名词' : '短语',
+                        tags:number % 4 === 0 ? ['browser-tag'] : [],
+                        userNote:number % 5 === 0 ? `说明 ${number}` : '',
+                        mastered:number % 2 === 0,
+                        rating:number % 6,
+                        createdAt:now - number * 1000,
+                        updatedAt:now - number * 1000,
+                        reviewCount:0,
+                        manualSimilarWordIds:[],
+                        autoSimilarWordIds:[],
+                        examples:[1, 2, 3].map(exampleNumber => ({
+                          example:`워크 용어 ${number} 예문 ${exampleNumber}.`,
+                          trans:`工作术语 ${number} 的例句 ${exampleNumber}。`
+                        }))
+                      };
+                    });
+                    SafeStorage.setItem(app.STORAGE_KEY, JSON.stringify(app.words));
+                    app.refreshWordFingerprints();
+                    app.currentFilter = 'learning';
+                    app.currentPage = 1;
+                    app.renderWordList();
+                    app.updateStats();
+                """)
 
             if lang_name == '英语':
                 en_initial_empty = driver.execute_script("""
@@ -3411,7 +3555,10 @@ class VocabAppTester:
             )
 
             excel_export_result = driver.execute_async_script("""
-                const done = arguments[0];
+                const secondaryField = arguments[0] || '';
+                const secondaryTitle = arguments[1] || '';
+                const secondaryOptionId = arguments[2] || '';
+                const done = arguments[arguments.length - 1];
                 (async () => {
                   const app = window.app;
                   const originalWords = app.words;
@@ -3419,11 +3566,14 @@ class VocabAppTester:
                   const originalDefaultDownload = app.downloadExcelBlobToDefaultLocation;
                   const hadOwnPicker = Object.prototype.hasOwnProperty.call(window, 'showSaveFilePicker');
                   const originalPicker = window.showSaveFilePicker;
+                  const withSecondary = (word, value) => secondaryField
+                    ? {...word, [secondaryField]:value}
+                    : word;
                   const fixtures = [
-                    {id:'excel-a', word:'导出词甲', reading:'[发音甲]', pronunciationNote:'发音备注甲', userNote:'说明甲', partOfSpeech:'名词、短语', meaning:'中文甲', krMeaning:'한국어 뜻 A', mastered:false, rating:4, tags:['重点'], manualSimilarWordIds:['excel-b','excel-c'], examples:[{example:'第一组原句甲', trans:'第一组翻译甲'}, {example:'第二组原句甲', trans:'第二组翻译甲'}]},
-                    {id:'excel-b', word:'导出词乙', reading:'[不应导出的关联词发音乙]', pronunciationNote:'不应导出的关联词备注乙', userNote:'不应导出的关联词说明乙', partOfSpeech:'动词', meaning:'中文乙', krMeaning:'한국어 뜻 B', mastered:true, rating:5, tags:['重点','复习'], manualSimilarWordIds:['excel-a'], examples:[{example:'第一组原句乙', trans:'第一组翻译乙'}]},
-                    {id:'excel-c', word:'导出词丙', reading:'[不应导出的关联词发音丙]', pronunciationNote:'不应导出的关联词备注丙', userNote:'不应导出的关联词说明丙', partOfSpeech:'形容词', meaning:'中文丙', krMeaning:'한국어 뜻 C', mastered:false, rating:4, tags:['其他'], manualSimilarWordIds:['excel-a'], examples:[]},
-                    {id:'excel-d', word:'导出词丁', partOfSpeech:'副词', meaning:'中文丁', krMeaning:'한국어 뜻 D', mastered:true, rating:2, tags:[], examples:[]}
+                    withSecondary({id:'excel-a', word:'导出词甲', reading:'[发音甲]', pronunciationNote:'发音备注甲', userNote:'说明甲', partOfSpeech:'名词、短语', meaning:'中文甲', mastered:false, rating:4, tags:['重点'], manualSimilarWordIds:['excel-b','excel-c'], examples:[{example:'第一组原句甲', trans:'第一组翻译甲'}, {example:'第二组原句甲', trans:'第二组翻译甲'}]}, 'Secondary A'),
+                    withSecondary({id:'excel-b', word:'导出词乙', reading:'[不应导出的关联词发音乙]', pronunciationNote:'不应导出的关联词备注乙', userNote:'不应导出的关联词说明乙', partOfSpeech:'动词', meaning:'中文乙', mastered:true, rating:5, tags:['重点','复习'], manualSimilarWordIds:['excel-a'], examples:[{example:'第一组原句乙', trans:'第一组翻译乙'}]}, 'Secondary B'),
+                    withSecondary({id:'excel-c', word:'导出词丙', reading:'[不应导出的关联词发音丙]', pronunciationNote:'不应导出的关联词备注丙', userNote:'不应导出的关联词说明丙', partOfSpeech:'形容词', meaning:'中文丙', mastered:false, rating:4, tags:['其他'], manualSimilarWordIds:['excel-a'], examples:[]}, 'Secondary C'),
+                    withSecondary({id:'excel-d', word:'导出词丁', partOfSpeech:'副词', meaning:'中文丁', mastered:true, rating:2, tags:[], examples:[]}, 'Secondary D')
                   ];
                   try {
                     app.words = fixtures;
@@ -3435,17 +3585,22 @@ class VocabAppTester:
                     const saveLocationControlHidden = document.getElementById('excelExportChooseLocation') === null
                       && document.querySelector('.excel-export-save-location') === null;
                     const columnInputs = Array.from(document.querySelectorAll('input[name="excelExportColumn"]'));
-                    const hasKrMeaning = app.RESOURCE_LANGUAGE === 'jp' || app.RESOURCE_LANGUAGE === 'en';
-                    const allColumnKeys = hasKrMeaning
-                      ? ['word', 'partOfSpeech', 'meaning', 'krMeaning', 'example', 'reading', 'pronunciationNote', 'userNote', 'similarWords']
+                    const hasSecondaryMeaning = Boolean(secondaryField);
+                    const allColumnKeys = hasSecondaryMeaning
+                      ? ['word', 'partOfSpeech', 'meaning', secondaryField, 'example', 'reading', 'pronunciationNote', 'userNote', 'similarWords']
                       : ['word', 'partOfSpeech', 'meaning', 'example', 'reading', 'pronunciationNote', 'userNote', 'similarWords'];
                     const visibleColumnInputs = columnInputs.filter(input => !input.closest('label')?.hidden);
                     const columnCount = visibleColumnInputs.length;
-                    const expectedDefaults = hasKrMeaning ? 'word,partOfSpeech,meaning,krMeaning,example' : 'word,partOfSpeech,meaning,example';
+                    const expectedDefaults = hasSecondaryMeaning ? `word,partOfSpeech,meaning,${secondaryField},example` : 'word,partOfSpeech,meaning,example';
                     const defaultColumnSelection = visibleColumnInputs.filter(input => input.checked).map(input => input.value).join(',') === expectedDefaults
                       && [...app.excelExportSelectedColumns].join(',') === expectedDefaults;
-                    const languageColumnVisibility = document.getElementById('excelExportKrMeaningOption')?.hidden === !hasKrMeaning
-                      && document.getElementById('excelExportMeaningLabel')?.textContent === (hasKrMeaning ? '中文释义' : '中文意思');
+                    const secondaryOption = secondaryOptionId ? document.getElementById(secondaryOptionId) : null;
+                    const languageColumnVisibility = hasSecondaryMeaning
+                      ? secondaryOption?.hidden === false
+                        && secondaryOption?.querySelector('input')?.value === secondaryField
+                        && secondaryOption?.textContent.includes(secondaryTitle)
+                        && document.getElementById('excelExportMeaningLabel')?.textContent === '中文释义'
+                      : document.getElementById('excelExportMeaningLabel')?.textContent === '中文意思';
                     app.excelExportScope = 'all';
                     const allCount = app.getExcelExportWords().length;
                     app.excelExportScope = 'learning';
@@ -3471,7 +3626,7 @@ class VocabAppTester:
                       input.checked = false;
                       input.dispatchEvent(new Event('change', {bubbles:true}));
                     });
-                    const defaultColumnsCanBeUnchecked = [...app.excelExportSelectedColumns].join(',') === (hasKrMeaning ? 'word,meaning,krMeaning' : 'word,meaning');
+                    const defaultColumnsCanBeUnchecked = [...app.excelExportSelectedColumns].join(',') === (hasSecondaryMeaning ? `word,meaning,${secondaryField}` : 'word,meaning');
                     const customColumnsBlob = app.createVocabularyXlsxBlob([fixtures[0]]);
                     const customColumnsBytes = Array.from(new Uint8Array(await customColumnsBlob.arrayBuffer()));
                     allColumnKeys.forEach(key => app.setExcelExportColumn(key, false));
@@ -3522,7 +3677,7 @@ class VocabAppTester:
                     app.updateStats();
                   }
                 })();
-            """)
+            """, secondary_field or "", secondary_title or "", profile["secondary_option_id"] or "")
             excel_xlsx_valid = False
             excel_custom_columns_valid = False
             excel_optional_columns_valid = False
@@ -3536,13 +3691,13 @@ class VocabAppTester:
                     styles_xml = workbook_zip.read('xl/styles.xml').decode('utf-8')
                 meaning_ok = (
                     '中文释义' in sheet_xml
-                    and '韩文释义' in sheet_xml
+                    and secondary_title in sheet_xml
                     and '中文甲' in sheet_xml
-                    and '한국어 뜻 A' in sheet_xml
-                    and '中文甲\n한국어 뜻 A' not in sheet_xml
-                ) if has_kr_meaning else ('中文甲' in sheet_xml and '한국어 뜻 A' not in sheet_xml and '韩文释义' not in sheet_xml)
+                    and 'Secondary A' in sheet_xml
+                    and '中文甲\nSecondary A' not in sheet_xml
+                ) if has_secondary_meaning else ('中文甲' in sheet_xml and 'Secondary A' not in sheet_xml)
                 header_ok = all(title in sheet_xml for title in (
-                    ('单词', '词性', '中文释义', '韩文释义', profile['source_label']) if has_kr_meaning
+                    ('单词', '词性', '中文释义', secondary_title, profile['source_label']) if has_secondary_meaning
                     else ('单词', '词性', '中文意思', '韩中例句')
                 ))
                 excel_xlsx_valid = bool(
@@ -3553,21 +3708,21 @@ class VocabAppTester:
                     and '第一组原句甲\n第一组翻译甲' in sheet_xml
                     and '第二组原句甲' not in sheet_xml
                     and not any(title in sheet_xml for title in ('发音备注', '说明', '相近词汇'))
-                    and (('<autoFilter ref="A1:E2"/>' in sheet_xml) if has_kr_meaning else ('<autoFilter ref="A1:D2"/>' in sheet_xml))
+                    and (('<autoFilter ref="A1:E2"/>' in sheet_xml) if has_secondary_meaning else ('<autoFilter ref="A1:D2"/>' in sheet_xml))
                     and '<b/>' in styles_xml and 'fgColor rgb="FFD946EF"' in styles_xml
                     and 'wrapText="1"' in styles_xml
                 )
                 custom_columns_bytes = bytes(excel_export_result.get('customColumnsBytes') or [])
                 with zipfile.ZipFile(io.BytesIO(custom_columns_bytes), 'r') as workbook_zip:
                     custom_columns_sheet_xml = workbook_zip.read('xl/worksheets/sheet1.xml').decode('utf-8')
-                custom_meaning_title = '中文释义' if has_kr_meaning else '中文意思'
+                custom_meaning_title = '中文释义' if has_secondary_meaning else '中文意思'
                 excel_custom_columns_valid = bool(
                     '单词' in custom_columns_sheet_xml
                     and custom_meaning_title in custom_columns_sheet_xml
-                    and (('韩文释义' in custom_columns_sheet_xml and '한국어 뜻 A' in custom_columns_sheet_xml) if has_kr_meaning else '韩文释义' not in custom_columns_sheet_xml)
+                    and ((secondary_title in custom_columns_sheet_xml and 'Secondary A' in custom_columns_sheet_xml) if has_secondary_meaning else 'Secondary A' not in custom_columns_sheet_xml)
                     and '词性' not in custom_columns_sheet_xml
                     and profile['source_label'] not in custom_columns_sheet_xml
-                    and (('<autoFilter ref="A1:C2"/>' in custom_columns_sheet_xml) if has_kr_meaning else ('<autoFilter ref="A1:B2"/>' in custom_columns_sheet_xml))
+                    and (('<autoFilter ref="A1:C2"/>' in custom_columns_sheet_xml) if has_secondary_meaning else ('<autoFilter ref="A1:B2"/>' in custom_columns_sheet_xml))
                 )
                 all_columns_bytes = bytes(excel_export_result.get('allColumnsBytes') or [])
                 with zipfile.ZipFile(io.BytesIO(all_columns_bytes), 'r') as workbook_zip:
@@ -3578,13 +3733,13 @@ class VocabAppTester:
                     and '发音备注甲' in all_columns_sheet_xml
                     and '说明甲' in all_columns_sheet_xml
                     and '导出词乙：中文乙\n导出词丙：中文丙' in all_columns_sheet_xml
-                    and '한국어 뜻 B' not in all_columns_sheet_xml
-                    and '한국어 뜻 C' not in all_columns_sheet_xml
+                    and 'Secondary B' not in all_columns_sheet_xml
+                    and 'Secondary C' not in all_columns_sheet_xml
                     and '不应导出的关联词发音乙' not in all_columns_sheet_xml
                     and '不应导出的关联词备注乙' not in all_columns_sheet_xml
                     and '不应导出的关联词说明乙' not in all_columns_sheet_xml
                     and '第一组原句乙' not in all_columns_sheet_xml
-                    and (('<autoFilter ref="A1:I2"/>' in all_columns_sheet_xml) if has_kr_meaning else ('<autoFilter ref="A1:H2"/>' in all_columns_sheet_xml))
+                    and (('<autoFilter ref="A1:I2"/>' in all_columns_sheet_xml) if has_secondary_meaning else ('<autoFilter ref="A1:H2"/>' in all_columns_sheet_xml))
                 )
                 deflated_buffer = io.BytesIO()
                 with zipfile.ZipFile(io.BytesIO(all_columns_bytes), 'r') as source_zip:
@@ -3610,12 +3765,12 @@ class VocabAppTester:
                     and excel_export_result.get('tagButtonCount') == 3
                     and excel_export_result.get('ratingButtonCount') == 6
                     and excel_export_result.get('saveLocationControlHidden')
-                    and excel_export_result.get('columnCount') == (9 if has_kr_meaning else 8)
+                    and excel_export_result.get('columnCount') == (9 if has_secondary_meaning else 8)
                     and excel_export_result.get('defaultColumnSelection')
                     and excel_export_result.get('languageColumnVisibility')
                     and excel_export_result.get('defaultColumnsCanBeUnchecked')
                     and excel_export_result.get('zeroColumnsBlocked')
-                    and f"{9 if has_kr_meaning else 8} 列" in str(excel_export_result.get('optionalColumnSummary', ''))
+                    and f"{9 if has_secondary_meaning else 8} 列" in str(excel_export_result.get('optionalColumnSummary', ''))
                     and excel_export_result.get('allCount') == 4
                     and excel_export_result.get('learningCount') == 2
                     and excel_export_result.get('masteredCount') == 2
@@ -3636,12 +3791,14 @@ class VocabAppTester:
                     and excel_optional_columns_valid
                     and excel_deflated_parse_ok
                 ),
-                f"[{lang_name}] 浏览器 Excel 导出-语言列复选、默认列可取消、零列拦截、JP 释义拆列与有效 XLSX",
+                f"[{lang_name}] 浏览器 Excel 导出-语言 profile 第二释义拆列、列复选、零列拦截与有效 XLSX",
                 f"Excel 导出运行结果或压缩包内容错误：{excel_export_result}; {excel_xlsx_detail}",
             )
 
             excel_import_result = driver.execute_async_script("""
-                const done = arguments[0];
+                const secondaryField = arguments[0] || '';
+                const secondaryTitle = arguments[1] || '';
+                const done = arguments[arguments.length - 1];
                 (async () => {
                   const app = window.app;
                   const originalWords = JSON.parse(JSON.stringify(app.words || []));
@@ -3651,10 +3808,13 @@ class VocabAppTester:
                   const originalToast = app.showToast;
                   const originalSaveData = app.saveData;
                   const toastMessages = [];
+                  const withSecondary = (word, value) => secondaryField
+                    ? {...word, [secondaryField]:value}
+                    : word;
                   const fixtures = [
-                    {id:'roundtrip-a', word:'回导原词甲', reading:'[旧读音甲]', pronunciationNote:'旧发音备注甲', userNote:'旧说明甲', partOfSpeech:'名词', meaning:'旧释义甲', krMeaning:'기존 뜻 갑', mastered:false, rating:4, tags:['重点'], manualSimilarWordIds:['roundtrip-b','roundtrip-c'], hiddenSimilarWordIds:[], examples:[{example:'第一例句甲', trans:'第一翻译甲'}, {example:'第二例句甲', trans:'第二翻译甲'}], example:'第一例句甲\\n第二例句甲', exampleTrans:'第一翻译甲\\n第二翻译甲', updatedAt:100, createdAt:90},
-                    {id:'roundtrip-b', word:'回导词乙', reading:'[读音乙]', pronunciationNote:'', userNote:'', partOfSpeech:'动词', meaning:'旧释义乙', krMeaning:'기존 뜻 을', mastered:true, rating:5, tags:['复习'], manualSimilarWordIds:['roundtrip-a'], hiddenSimilarWordIds:[], examples:[{example:'第一例句乙', trans:'第一翻译乙'}], example:'第一例句乙', exampleTrans:'第一翻译乙', updatedAt:100, createdAt:90},
-                    {id:'roundtrip-c', word:'回导词丙', reading:'[读音丙]', pronunciationNote:'', userNote:'', partOfSpeech:'形容词', meaning:'旧释义丙', krMeaning:'기존 뜻 병', mastered:false, rating:1, tags:['保留Tag'], manualSimilarWordIds:['roundtrip-a'], hiddenSimilarWordIds:[], examples:[{example:'第一例句丙', trans:'第一翻译丙'}], example:'第一例句丙', exampleTrans:'第一翻译丙', updatedAt:100, createdAt:90}
+                    withSecondary({id:'roundtrip-a', word:'回导原词甲', reading:'[旧读音甲]', pronunciationNote:'旧发音备注甲', userNote:'旧说明甲', partOfSpeech:'名词', meaning:'旧释义甲', mastered:false, rating:4, tags:['重点'], manualSimilarWordIds:['roundtrip-b','roundtrip-c'], hiddenSimilarWordIds:[], examples:[{example:'第一例句甲', trans:'第一翻译甲'}, {example:'第二例句甲', trans:'第二翻译甲'}], example:'第一例句甲\\n第二例句甲', exampleTrans:'第一翻译甲\\n第二翻译甲', updatedAt:100, createdAt:90}, 'Secondary old A'),
+                    withSecondary({id:'roundtrip-b', word:'回导词乙', reading:'[读音乙]', pronunciationNote:'', userNote:'', partOfSpeech:'动词', meaning:'旧释义乙', mastered:true, rating:5, tags:['复习'], manualSimilarWordIds:['roundtrip-a'], hiddenSimilarWordIds:[], examples:[{example:'第一例句乙', trans:'第一翻译乙'}], example:'第一例句乙', exampleTrans:'第一翻译乙', updatedAt:100, createdAt:90}, 'Secondary old B'),
+                    withSecondary({id:'roundtrip-c', word:'回导词丙', reading:'[读音丙]', pronunciationNote:'', userNote:'', partOfSpeech:'形容词', meaning:'旧释义丙', mastered:false, rating:1, tags:['保留Tag'], manualSimilarWordIds:['roundtrip-a'], hiddenSimilarWordIds:[], examples:[{example:'第一例句丙', trans:'第一翻译丙'}], example:'第一例句丙', exampleTrans:'第一翻译丙', updatedAt:100, createdAt:90}, 'Secondary old C')
                   ];
                   const rebuildWorkbook = async (blob, mutateSheet) => {
                     const entries = await app.readVocabularyXlsxEntries(blob);
@@ -3675,21 +3835,21 @@ class VocabAppTester:
                     app.savePendingCloudChanges({});
                     app.refreshWordFingerprints();
                     await DurableStorage.setItem(historyKey, []);
-                    const hasKrMeaning = app.RESOURCE_LANGUAGE === 'jp' || app.RESOURCE_LANGUAGE === 'en';
-                    app.excelExportSelectedColumns = new Set(hasKrMeaning
-                      ? ['word','partOfSpeech','meaning','krMeaning','example','reading','pronunciationNote','userNote','similarWords']
+                    const hasSecondaryMeaning = Boolean(secondaryField);
+                    app.excelExportSelectedColumns = new Set(hasSecondaryMeaning
+                      ? ['word','partOfSpeech','meaning',secondaryField,'example','reading','pronunciationNote','userNote','similarWords']
                       : ['word','partOfSpeech','meaning','example','reading','pronunciationNote','userNote','similarWords']);
                     const sourceBlob = app.createVocabularyXlsxBlob([app.words[0], app.words[1]]);
                     const sourceEntries = await app.readVocabularyXlsxEntries(sourceBlob);
                     const sourceSheet = new TextDecoder('utf-8').decode(sourceEntries.get('xl/worksheets/sheet1.xml'));
                     const hiddenStableIdPresent = sourceSheet.includes('__EVIE_WORD_ID__') && sourceSheet.includes('hidden="1"') && sourceSheet.includes('roundtrip-a');
-                    const separateMeaningColumns = hasKrMeaning
+                    const separateMeaningColumns = hasSecondaryMeaning
                       ? sourceSheet.includes('中文释义')
-                        && sourceSheet.includes('韩文释义')
+                        && sourceSheet.includes(secondaryTitle)
                         && sourceSheet.includes('旧释义甲')
-                        && sourceSheet.includes('기존 뜻 갑')
+                        && sourceSheet.includes('Secondary old A')
                         && !sourceSheet.includes('中韩意思')
-                      : sourceSheet.includes('中文意思') && !sourceSheet.includes('韩文释义');
+                      : sourceSheet.includes('中文意思') && !sourceSheet.includes('Secondary old A');
                     const meaningTitle = app.getVocabularyExcelImportDefinitions().find(definition => definition.key === 'meaning')?.title;
                     const subsetWithoutWordPlan = app.prepareVocabularyExcelImport([
                       [meaningTitle, '__EVIE_WORD_ID__'],
@@ -3697,13 +3857,13 @@ class VocabAppTester:
                     ]);
                     const customSubsetWithoutWordAccepted = subsetWithoutWordPlan.changedIds.includes('roundtrip-a')
                       && subsetWithoutWordPlan.words.find(word => word.id === 'roundtrip-a')?.meaning === 'subset-meaning-update';
-                    const independentKrMeaningImport = !hasKrMeaning || (() => {
+                    const independentSecondaryMeaningImport = !hasSecondaryMeaning || (() => {
                       const plan = app.prepareVocabularyExcelImport([
-                        ['韩文释义', '__EVIE_WORD_ID__'],
-                        ['독립 수정 뜻', 'roundtrip-a']
+                        [secondaryTitle, '__EVIE_WORD_ID__'],
+                        ['Secondary isolated update', 'roundtrip-a']
                       ]);
                       const plannedWord = plan.words.find(word => word.id === 'roundtrip-a');
-                      return plannedWord?.meaning === '旧释义甲' && plannedWord?.krMeaning === '독립 수정 뜻';
+                      return plannedWord?.meaning === '旧释义甲' && plannedWord?.[secondaryField] === 'Secondary isolated update';
                     })();
                     const partOfSpeechTitle = app.getVocabularyExcelImportDefinitions().find(definition => definition.key === 'partOfSpeech')?.title;
                     const multiPartOfSpeechPlan = app.prepareVocabularyExcelImport([
@@ -3741,7 +3901,7 @@ class VocabAppTester:
                     const validBlob = await rebuildWorkbook(sourceBlob, xml => xml
                       .replaceAll('回导原词甲', '回导改名甲')
                       .replaceAll('旧释义甲', '新释义甲')
-                      .replaceAll('기존 뜻 갑', '새 뜻 갑')
+                      .replaceAll('Secondary old A', 'Secondary new A')
                       .replaceAll('第一例句甲', '导入第一例句甲')
                       .replaceAll('第一翻译甲', '导入第一翻译甲')
                       .replaceAll('[旧读音甲]', '[新读音甲]')
@@ -3760,7 +3920,7 @@ class VocabAppTester:
                       && importedA?.reading === '[新读音甲]'
                       && importedA?.pronunciationNote === '新发音备注甲'
                       && importedA?.userNote === '新说明甲'
-                      && (!hasKrMeaning || importedA?.krMeaning === '새 뜻 갑')
+                      && (!hasSecondaryMeaning || importedA?.[secondaryField] === 'Secondary new A')
                       && importedPairs.length === 2
                       && importedPairs[0]?.example === '导入第一例句甲'
                       && importedPairs[0]?.trans === '导入第一翻译甲'
@@ -3770,7 +3930,7 @@ class VocabAppTester:
                       && !importedC?.manualSimilarWordIds?.includes('roundtrip-a');
                     const pendingFieldsTracked = pendingAfterImport['roundtrip-a']?.fields?.includes('word')
                       && pendingAfterImport['roundtrip-a']?.fields?.includes('meaning')
-                      && (!hasKrMeaning || pendingAfterImport['roundtrip-a']?.fields?.includes('krMeaning'))
+                      && (!hasSecondaryMeaning || pendingAfterImport['roundtrip-a']?.fields?.includes(secondaryField))
                       && pendingAfterImport['roundtrip-a']?.fields?.includes('examples')
                       && pendingAfterImport['roundtrip-c']?.fields?.includes('manualSimilarWordIds');
                     const importSnapshotSaved = historyAfterImport.length === 1
@@ -3799,7 +3959,7 @@ class VocabAppTester:
                       && JSON.stringify(app.getPendingCloudChanges()) === pendingBeforeFailure
                       && JSON.stringify(await app.getCloudSyncUndoHistory()) === historyBeforeFailure;
 
-                    done({hiddenStableIdPresent, separateMeaningColumns, customSubsetWithoutWordAccepted, independentKrMeaningImport, multiPartOfSpeechNormalized, legacyMissingWordRejected, sharedStringsParsed, badHeaderRejected, badIdRejected, validImported, fieldUpdatesApplied, relationsApplied, pendingFieldsTracked, importSnapshotSaved, bothRestoreDisabled, importRollbackWorked, failedImportRolledBack});
+                    done({hiddenStableIdPresent, separateMeaningColumns, customSubsetWithoutWordAccepted, independentSecondaryMeaningImport, multiPartOfSpeechNormalized, legacyMissingWordRejected, sharedStringsParsed, badHeaderRejected, badIdRejected, validImported, fieldUpdatesApplied, relationsApplied, pendingFieldsTracked, importSnapshotSaved, bothRestoreDisabled, importRollbackWorked, failedImportRolledBack});
                   } catch (error) {
                     done({error:String(error), stack:String(error?.stack || '')});
                   } finally {
@@ -3815,7 +3975,7 @@ class VocabAppTester:
                     app.updateStats();
                   }
                 })();
-            """)
+            """, secondary_field or "", secondary_title or "")
             self.assert_true(
                 bool(excel_import_result and all(excel_import_result.values())),
                 f"[{lang_name}] 浏览器 Excel 回导-严格格式、稳定覆盖、版本历史、回滚与失败原子性",
@@ -6578,6 +6738,8 @@ class VocabAppTester:
                 f"新增弹窗草稿防误关失败: backdrop={protected_modal_draft}, enter={enter_state}, submit_escape={submit_escape_state}, close={close_and_reopen_state}",
             )
             first_pointer_save = driver.execute_async_script("""
+                const secondaryInputId = arguments[0] || '';
+                const secondaryField = arguments[1] || '';
                 const done = arguments[arguments.length - 1];
                 (async () => {
                   const app = window.app;
@@ -6588,7 +6750,7 @@ class VocabAppTester:
                   const pronunciationNoteInput = document.getElementById('inputPronunciationNote');
                   const partOfSpeechInput = document.getElementById('inputPartOfSpeech');
                   const meaningInput = document.getElementById('inputMeaning');
-                  const krMeaningInput = document.getElementById('inputKrMeaning');
+                  const secondaryInput = secondaryInputId ? document.getElementById(secondaryInputId) : null;
                   const userNoteInput = document.getElementById('inputUserNote');
                   if (!document.querySelector('#examplePairsEditor .example-pair-row')) app?.addExamplePairRow(null, false);
                   const exampleSourceInput = document.querySelector('#examplePairsEditor .example-source-input');
@@ -6609,7 +6771,7 @@ class VocabAppTester:
                     pronunciationNote: '第一次保存发音备注',
                     partOfSpeech: '测试词性、第二词性',
                     meaning: '第一次按下保存时的最新释义',
-                    krMeaning: '첫 누름 저장 최신 뜻',
+                    secondaryMeaning: 'First pointer secondary meaning',
                     userNote: '说明输入框仍聚焦时的最新内容',
                     example: '第一次点击就保存的例句。',
                     trans: '第一次点击即保存的例句翻译。',
@@ -6619,7 +6781,7 @@ class VocabAppTester:
                   pronunciationNoteInput.value = values.pronunciationNote;
                   partOfSpeechInput.value = values.partOfSpeech;
                   meaningInput.value = values.meaning;
-                  if (krMeaningInput) krMeaningInput.value = values.krMeaning;
+                  if (secondaryInput) secondaryInput.value = values.secondaryMeaning;
                   userNoteInput.value = values.userNote;
                   exampleSourceInput.value = values.example;
                   exampleTranslationInput.value = values.trans;
@@ -6658,7 +6820,7 @@ class VocabAppTester:
                     && storedWord.userNote === values.userNote
                     && storedWord.partOfSpeech === values.partOfSpeech
                     && storedWord.examples?.[0]?.example === values.example
-                    && (!krMeaningInput || (savedWord.krMeaning === values.krMeaning && storedWord.krMeaning === values.krMeaning));
+                    && (!secondaryInput || (savedWord?.[secondaryField] === values.secondaryMeaning && storedWord?.[secondaryField] === values.secondaryMeaning));
                   const result = {
                     focusedBeforeSave,
                     pointerHandled: dispatchAccepted === false,
@@ -6681,13 +6843,15 @@ class VocabAppTester:
                   app.openWordModal();
                   done(result);
                 })().catch(error => done({ error: String(error?.message || error) }));
-            """)
+            """, secondary_input_id or "", secondary_field or "")
             self.assert_true(
                 bool(first_pointer_save and all(first_pointer_save.values())),
                 f"[{lang_name}] 浏览器新增弹窗-说明保持焦点时第一次 pointerdown 保存全部输入框最新值",
                 f"第一次保存交互仍被失焦或输入法组合吞掉、没有保存完整草稿或发生重复保存: {first_pointer_save}",
             )
             mobile_word_save_fallback = driver.execute_async_script("""
+                const secondaryInputId = arguments[0] || '';
+                const secondaryField = arguments[1] || '';
                 const done = arguments[arguments.length - 1];
                 (async () => {
                   const app = window.app;
@@ -6696,7 +6860,7 @@ class VocabAppTester:
                   const wordInput = document.getElementById('inputWord');
                   const partOfSpeechInput = document.getElementById('inputPartOfSpeech');
                   const meaningInput = document.getElementById('inputMeaning');
-                  const krMeaningInput = document.getElementById('inputKrMeaning');
+                  const secondaryInput = secondaryInputId ? document.getElementById(secondaryInputId) : null;
                   if (!app || !modal || !saveButton || !wordInput || !partOfSpeechInput || !meaningInput) {
                     done(null);
                     return;
@@ -6709,14 +6873,14 @@ class VocabAppTester:
                   const originalSetItem = storagePrototype.setItem;
                   const testWord = `手机IndexedDB备用保存_${Date.now()}`;
                   const meaningValue = '手机本地主存储受限时的最新释义';
-                  const krMeaningValue = '모바일 보조 저장 최신 뜻';
+                  const secondaryMeaningValue = 'IndexedDB fallback secondary meaning';
                   let result = null;
                   try {
                     app.openWordModal();
                     wordInput.value = testWord;
                     partOfSpeechInput.value = '测试词性';
                     meaningInput.value = meaningValue;
-                    if (krMeaningInput) krMeaningInput.value = krMeaningValue;
+                    if (secondaryInput) secondaryInput.value = secondaryMeaningValue;
                     storagePrototype.setItem = function(key, value) {
                       if (key === app.STORAGE_KEY || key === app.PENDING_CLOUD_KEY) {
                         throw new DOMException('模拟手机 localStorage 容量受限', 'QuotaExceededError');
@@ -6737,8 +6901,8 @@ class VocabAppTester:
                       secondSaveIgnored,
                       saveSucceeded,
                       savedExactlyOnce: matchingWords.length === 1,
-                      latestFieldsSaved: krMeaningInput
-                        ? matchingWords[0]?.krMeaning === krMeaningValue && durableWord?.krMeaning === krMeaningValue
+                      latestFieldsSaved: secondaryInput
+                        ? matchingWords[0]?.[secondaryField] === secondaryMeaningValue && durableWord?.[secondaryField] === secondaryMeaningValue
                         : matchingWords[0]?.meaning === meaningValue && durableWord?.meaning === meaningValue,
                       indexedDbConfirmed: Boolean(durableWord),
                       localStorageActuallyRejected: SafeStorage.hasVolatileValue(app.STORAGE_KEY),
@@ -6759,7 +6923,7 @@ class VocabAppTester:
                   }
                   done(result);
                 })().catch(error => done({error: String(error && error.message || error)}));
-            """)
+            """, secondary_input_id or "", secondary_field or "")
             self.assert_true(
                 bool(
                     mobile_word_save_fallback
@@ -6812,7 +6976,9 @@ class VocabAppTester:
                 f"[{lang_name}] 浏览器新增弹窗-Tag 灰色统一并支持输入、改名与删除",
                 f"新增弹窗 Tag 灰色统一或手动编辑全流程失败: {manual_add_tag_editor}",
             )
-            manual_add_rating_similar = driver.execute_script("""
+            manual_add_rating_similar = driver.execute_async_script("""
+                const done = arguments[arguments.length - 1];
+                (async () => {
                 const app = window.app;
                 const ratingGroup = document.getElementById('addWordRatingGroup');
                 const masteredGroup = document.getElementById('addWordMasteredGroup');
@@ -6823,7 +6989,10 @@ class VocabAppTester:
                 const results = document.getElementById('modalSimilarSearchResults');
                 const selectedList = document.getElementById('modalSelectedSimilarWords');
                 const target = app.words[0];
-                if (!ratingGroup || !masteredGroup || !masteredButton || !similarGroup || !ratingWidget || !searchInput || !results || !selectedList || !target) return null;
+                if (!ratingGroup || !masteredGroup || !masteredButton || !similarGroup || !ratingWidget || !searchInput || !results || !selectedList || !target) {
+                  done(null);
+                  return;
+                }
                 const originalTarget = JSON.parse(JSON.stringify(target));
                 const originalState = {
                   currentFilter: app.currentFilter,
@@ -6893,7 +7062,7 @@ class VocabAppTester:
                   row.querySelector('.example-source-input').value = `新增测试原句 ${index + 1}`;
                   row.querySelector('.example-translation-input').value = `新增测试译文 ${index + 1}`;
                 });
-                document.getElementById('saveWordBtn')?.click();
+                const saveSucceeded = await app.commitWordModalDraftAndSave();
                 const newWord = app.words.find(word => word.word === testWord);
                 const savedRating = newWord?.rating === 4;
                 const savedMastered = newWord?.mastered === true;
@@ -6930,12 +7099,14 @@ class VocabAppTester:
                 app.saveData();
                 app.renderWordList();
                 app.closeWordModal();
-                return {
+                done({
                   groupsVisible, startsEmpty, ratingSet, masteredSet, searchFound, selected,
                   selectedRendered, removed, readded, savedRating, savedManualRelation,
                   savedMastered, readingAutoBracketed, duplicateBracketsRemoved, pitchNumbersRemoved, savedReading,
-                  savedPronunciationNote, savedPartOfSpeech, automaticSnapshotEmpty, reverseRelation, mutualRecommendation, persisted, modalClosed
-                };
+                  savedPronunciationNote, savedPartOfSpeech, automaticSnapshotEmpty, reverseRelation, mutualRecommendation, persisted, modalClosed,
+                  saveSucceeded
+                });
+                })().catch(error => done({error:String(error?.message || error)}));
             """)
             self.assert_true(
                 bool(manual_add_rating_similar and all(manual_add_rating_similar.values())),
@@ -6943,11 +7114,16 @@ class VocabAppTester:
                 f"新增弹窗独立词性、星级、状态、读音/发音备注规范化或相近词交互失败: {manual_add_rating_similar}",
             )
 
-            shared_add_edit_modal = driver.execute_script("""
+            shared_add_edit_modal = driver.execute_async_script("""
+                const done = arguments[arguments.length - 1];
+                (async () => {
                 const app = window.app;
                 const target = app.words.find(word => app.getParsedExamples(word).length >= 3);
                 const candidate = app.words.find(word => target && String(word.id) !== String(target.id));
-                if (!target || !candidate) return null;
+                if (!target || !candidate) {
+                  done(null);
+                  return;
+                }
                 const originalWords = JSON.stringify(app.words);
                 const originalState = {
                   currentFilter: app.currentFilter,
@@ -7007,7 +7183,7 @@ class VocabAppTester:
                 similarSearch.dispatchEvent(new Event('input', { bubbles: true }));
                 const selfExcludedFromSearch = !Array.from(document.querySelectorAll('#modalSimilarSearchResults .similar-word-search-result strong'))
                   .some(element => element.textContent === target.word);
-                document.getElementById('saveWordBtn')?.click();
+                const saveSucceeded = await app.commitWordModalDraftAndSave();
 
                 const savedTarget = app.words.find(word => String(word.id) === String(target.id));
                 const savedCandidate = app.words.find(word => String(word.id) === String(candidate.id));
@@ -7038,10 +7214,11 @@ class VocabAppTester:
                 app.saveData();
                 app.renderWordList();
                 app.closeWordModal();
-                return {
+                done({
                   addGroupsVisible, addPronunciationNoteStartsEmpty, editGroupsVisible, onlyTitleChanges, existingValuesLoaded,
-                  selfExcludedFromSearch, sharedFieldsSaved, reverseRelationSaved, persisted
-                };
+                  selfExcludedFromSearch, sharedFieldsSaved, reverseRelationSaved, persisted, saveSucceeded
+                });
+                })().catch(error => done({error:String(error?.message || error)}));
             """)
             self.assert_true(
                 bool(shared_add_edit_modal and all(shared_add_edit_modal.values())),
@@ -7816,28 +7993,28 @@ class VocabAppTester:
                 const ocrButton = document.getElementById('exampleImageOcrBtn');
                 const ocrInput = document.getElementById('exampleImageOcrInput');
                 const ocrStatus = document.getElementById('exampleImageOcrStatus');
-                const expectedLanguages = app.RESOURCE_LANGUAGE === 'kr'
+                const expectedLanguages = ['kr', 'work'].includes(app.RESOURCE_LANGUAGE)
                   ? ['kor', 'chi_sim']
                   : (app.RESOURCE_LANGUAGE === 'en' ? ['eng', 'chi_sim'] : ['jpn', 'chi_sim']);
-                const firstText = app.RESOURCE_LANGUAGE === 'kr'
+                const firstText = ['kr', 'work'].includes(app.RESOURCE_LANGUAGE)
                   ? `목이 칼칼할 때는 따뜻한 물에 꿀을 타서 마시는 게 직방이야.\n嗓子发干发痒时，喝点加了蜂蜜的温水最管用。\n스트레스가 쌓이면 한 시간쯤 걷는 게 나한테는 직방이더라.\n压力一大，走上一个小时对我来说最有效。\n앱을 다시 설치했더니 오류가 직방으로 해결됐어.\n重新安装应用后，问题一下就解决了。`
                   : (app.RESOURCE_LANGUAGE === 'en'
                     ? `Warm honey water works well when my throat feels dry.\n嗓子发干时，温热的蜂蜜水很管用。\nReinstalling the app fixed the error immediately.\n重新安装应用后，错误很快就解决了。`
                     : `喉がいがらっぽい時は、温かい蜂蜜湯が一番効く。\n嗓子发干发痒时，温热的蜂蜜水最有效。\nアプリを入れ直したら、エラーがすぐに直った。\n重新安装应用后，错误很快就解决了。`);
-                const secondText = app.RESOURCE_LANGUAGE === 'kr'
+                const secondText = ['kr', 'work'].includes(app.RESOURCE_LANGUAGE)
                   ? `이 방법이 통증 완화에 직방이다.\n这个方法缓解疼痛特别有效。`
                   : (app.RESOURCE_LANGUAGE === 'en'
                     ? `This method is effective for relieving pain.\n这个方法缓解疼痛很有效。`
                     : `この方法は痛みを和らげるのに効果てきめんだ。\n这个方法缓解疼痛很有效。`);
-                const expectedFirstCount = app.RESOURCE_LANGUAGE === 'kr' ? 3 : 2;
+                const expectedFirstCount = ['kr', 'work'].includes(app.RESOURCE_LANGUAGE) ? 3 : 2;
                 const parsedFirst = app.parseExampleOcrText(firstText);
-                const mergedText = app.RESOURCE_LANGUAGE === 'kr'
+                const mergedText = ['kr', 'work'].includes(app.RESOURCE_LANGUAGE)
                   ? `연인한테 돈을 계속 받아 쓰면서 등골을 빼먹는 건 너무하잖아. 一直向恋人要钱花，简直是在榨取对方的钱财，这也太过分了吧。`
                   : (app.RESOURCE_LANGUAGE === 'en'
                     ? `It is wrong to keep taking money from your partner. 一直向恋人要钱花，这样做太过分了。`
                     : `恋人からずっとお金をもらって、相手を食い物にするなんてひどすぎるよ。 一直向恋人要钱花，简直是在榨取对方的钱财，这也太过分了吧。`);
                 const parsedMerged = app.parseExampleOcrText(mergedText);
-                const expectedMergedSource = app.RESOURCE_LANGUAGE === 'kr'
+                const expectedMergedSource = ['kr', 'work'].includes(app.RESOURCE_LANGUAGE)
                   ? '연인한테 돈을 계속 받아 쓰면서 등골을 빼먹는 건 너무하잖아.'
                   : (app.RESOURCE_LANGUAGE === 'en'
                     ? 'It is wrong to keep taking money from your partner.'
@@ -7999,7 +8176,7 @@ class VocabAppTester:
                     blankContext.fillStyle = '#fff';
                     blankContext.fillRect(0, 0, blankCanvas.width, blankCanvas.height);
                     const blankBlob = await new Promise(resolve => blankCanvas.toBlob(resolve, 'image/png'));
-                    const fallbackSource = app.RESOURCE_LANGUAGE === 'kr'
+                    const fallbackSource = ['kr', 'work'].includes(app.RESOURCE_LANGUAGE)
                       ? '날씨가 썰렁해.'
                       : (app.RESOURCE_LANGUAGE === 'en' ? 'The room feels chilly.' : '部屋が寒々しい。');
                     const fallbackTranslation = '房间里冷冷清清的。';
@@ -8020,7 +8197,7 @@ class VocabAppTester:
                     inputFile = new File(['original'], 'reported-small.png', {type:'image/png'});
                     preparedSource = new Blob(['prepared'], {type:'image/png'});
                     app.prepareExampleOcrImage = async file => file === inputFile ? preparedSource : file;
-                    const fallbackText = app.RESOURCE_LANGUAGE === 'kr'
+                    const fallbackText = ['kr', 'work'].includes(app.RESOURCE_LANGUAGE)
                       ? `연인한테 돈을 계속 받아 쓰면서 등골을 빼먹는 건 너무하잖아.\n一直向恋人要钱花，简直是在榨取对方的钱财，这也太过分了吧。`
                       : (app.RESOURCE_LANGUAGE === 'en'
                         ? `It is wrong to keep taking money from your partner.\n一直向恋人要钱花，这样做太过分了。`
@@ -8082,7 +8259,7 @@ class VocabAppTester:
                 const done = arguments[arguments.length - 1];
                 (async () => {
                   const app = window.app;
-                  const isKr = app.RESOURCE_LANGUAGE === 'kr';
+                  const isKr = ['kr', 'work'].includes(app.RESOURCE_LANGUAGE);
                   const isEn = app.RESOURCE_LANGUAGE === 'en';
                   const sourceOne = isKr
                     ? '친구한테 계속 얹혀살 수는 없어서 일자리를 알아보기 시작했어.'
@@ -8609,7 +8786,7 @@ class VocabAppTester:
                 const done = arguments[arguments.length - 1];
                 (async () => {
                   const app = window.app;
-                  const isKr = app.RESOURCE_LANGUAGE === 'kr';
+                  const isKr = ['kr', 'work'].includes(app.RESOURCE_LANGUAGE);
                   const isEn = app.RESOURCE_LANGUAGE === 'en';
                   const originalClipboard = navigator.clipboard;
                   app.openWordModal();
@@ -8817,12 +8994,14 @@ class VocabAppTester:
                 f"例句纯文本粘贴或安全追加失败: {example_text_paste}",
             )
 
-            if has_kr_meaning:
-                jp_kr_meaning_search = driver.execute_script("""
+            if has_secondary_meaning:
+                secondary_meaning_search = driver.execute_script("""
+                    const secondaryField = arguments[0];
                     const app = window.app;
                     const searchInput = document.getElementById('searchInput');
-                    const target = app.words.find(item => item && String(item.krMeaning || '').trim());
-                    if (!searchInput || !target) return null;
+                    const target = app.words.find(item => item && String(item[secondaryField] || '').trim());
+                    const source = app.words.find(item => item && String(item.id) !== String(target?.id));
+                    if (!searchInput || !target || !source) return null;
                     const originalState = {
                       currentFilter: app.currentFilter,
                       subFilter: app.subFilter,
@@ -8831,7 +9010,9 @@ class VocabAppTester:
                       currentPage: app.currentPage,
                       inputValue: searchInput.value
                     };
-                    const query = String(target.krMeaning).trim();
+                    const originalSecondaryMeaning = target[secondaryField];
+                    const query = `secondary-only-${Date.now()}`;
+                    target[secondaryField] = query;
                     app.currentFilter = 'all';
                     app.subFilter = 'all';
                     app.selectedTags = new Set();
@@ -8844,6 +9025,25 @@ class VocabAppTester:
                       .find(card => String(card.dataset.id) === String(target.id));
                     const cardRendered = !!renderedCard;
 
+                    const similarHost = document.createElement('div');
+                    similarHost.innerHTML = '<input><div class="similar-word-search-results"></div>';
+                    const similarInput = similarHost.querySelector('input');
+                    similarInput.value = query;
+                    document.body.appendChild(similarHost);
+                    app.searchSimilarWordOptions(similarInput, source.id);
+                    const detailSimilarExcluded = !Array.from(similarHost.querySelectorAll('.similar-word-search-result strong'))
+                      .some(element => element.textContent === target.word);
+                    similarHost.remove();
+
+                    app.openWordModal(source);
+                    const modalSimilarInput = document.getElementById('modalSimilarSearchInput');
+                    if (modalSimilarInput) modalSimilarInput.value = query;
+                    app.searchModalSimilarWordOptions(modalSimilarInput);
+                    const modalSimilarExcluded = !Array.from(document.querySelectorAll('#modalSimilarSearchResults .similar-word-search-result strong'))
+                      .some(element => element.textContent === target.word);
+                    app.closeWordModal();
+
+                    target[secondaryField] = originalSecondaryMeaning;
                     app.currentFilter = originalState.currentFilter;
                     app.subFilter = originalState.subFilter;
                     app.searchQuery = originalState.searchQuery;
@@ -8851,18 +9051,27 @@ class VocabAppTester:
                     app.currentPage = originalState.currentPage;
                     searchInput.value = originalState.inputValue;
                     app.renderWordList();
-                    return { queryStateSynced, dataMatched, cardRendered };
-                """)
+                    return { queryStateSynced, dataMatched, cardRendered, detailSimilarExcluded, modalSimilarExcluded };
+                """, secondary_field)
                 self.assert_true(
-                    bool(jp_kr_meaning_search and all(jp_kr_meaning_search.values())),
-                    f"[{lang_name}专属] 浏览器主搜索-输入韩文释义可筛出对应卡片",
-                    f"{lang_name}按韩文释义搜索失败: {jp_kr_meaning_search}",
+                    bool(secondary_meaning_search and all(secondary_meaning_search.values())),
+                    f"[{lang_name}专属] 浏览器搜索-profile 第二释义仅进入主搜索，不进入相近表达搜索",
+                    f"{lang_name}按{secondary_title}主搜索或相近表达字段隔离失败: {secondary_meaning_search}",
                 )
 
-                jp_kr_meaning_lifecycle = driver.execute_script("""
+                secondary_meaning_lifecycle = driver.execute_async_script("""
+                    const secondaryField = arguments[0];
+                    const secondaryInputId = arguments[1];
+                    const listBadgeSelector = arguments[2];
+                    const detailBadgeSelector = arguments[3];
+                    const done = arguments[arguments.length - 1];
+                    (async () => {
                     const app = window.app;
-                    const word = app.words.find(item => item && item.krMeaning && app.getParsedExamples(item).length >= 3);
-                    if (!word) return null;
+                    const word = app.words.find(item => item && item[secondaryField] && app.getParsedExamples(item).length >= 3);
+                    if (!word) {
+                      done(null);
+                      return;
+                    }
                     const wordId = word.id;
                     const wordIndex = app.words.findIndex(item => String(item.id) === String(wordId));
                     const originalWord = JSON.parse(JSON.stringify(word));
@@ -8874,25 +9083,26 @@ class VocabAppTester:
                     const originalTags = JSON.stringify(word.tags || []);
                     app.openWordModal(word);
                     const meaningGroup = document.getElementById('inputMeaning')?.closest('.form-group');
-                    const krMeaningInput = document.getElementById('inputKrMeaning');
-                    const fieldImmediatelyBelowMeaning = meaningGroup?.nextElementSibling?.querySelector('#inputKrMeaning') === krMeaningInput;
-                    const existingValueLoaded = krMeaningInput?.value === word.krMeaning;
-                    if (krMeaningInput) krMeaningInput.value = '편집한 한국어 뜻';
-                    app.saveWordFromForm();
+                    const secondaryInput = document.getElementById(secondaryInputId);
+                    const fieldImmediatelyBelowMeaning = meaningGroup?.nextElementSibling?.querySelector(`#${secondaryInputId}`) === secondaryInput;
+                    const existingValueLoaded = secondaryInput?.value === word[secondaryField];
+                    const editedValue = 'Edited profile secondary meaning';
+                    if (secondaryInput) secondaryInput.value = editedValue;
+                    const saveSucceeded = await app.commitWordModalDraftAndSave();
                     const savedWord = app.words.find(item => String(item.id) === String(wordId));
-                    const saved = savedWord?.krMeaning === '편집한 한국어 뜻';
+                    const saved = savedWord?.[secondaryField] === editedValue;
                     const tagsPreserved = JSON.stringify(savedWord?.tags || []) === originalTags;
                     const storedWord = JSON.parse(localStorage.getItem(app.STORAGE_KEY) || '[]').find(item => String(item.id) === String(wordId));
-                    const persisted = storedWord?.krMeaning === '편집한 한국어 뜻';
+                    const persisted = storedWord?.[secondaryField] === editedValue;
 
                     app.currentFilter = 'all';
                     app.searchQuery = String(savedWord.word || '').toLowerCase();
                     app.currentPage = 1;
                     app.renderWordList();
                     const listCard = Array.from(document.querySelectorAll('#wordList .word-card')).find(card => String(card.dataset.id) === String(wordId));
-                    const listBadgeUpdated = listCard?.querySelector('.kr-meaning-badge')?.textContent === '편집한 한국어 뜻';
+                    const listBadgeUpdated = listCard?.querySelector(listBadgeSelector)?.textContent === editedValue;
                     app.showDetailModal(wordId);
-                    const detailBadgeUpdated = document.querySelector('#detailMeaning .kr-badge')?.textContent === '편집한 한국어 뜻';
+                    const detailBadgeUpdated = document.querySelector(`#detailMeaning ${detailBadgeSelector}`)?.textContent === editedValue;
 
                     app.words[wordIndex] = originalWord;
                     app.currentFilter = originalState.currentFilter;
@@ -8902,15 +9112,16 @@ class VocabAppTester:
                     app.renderWordList();
                     app.closeWordModal();
                     app.closeDetailModal();
-                    return {
+                    done({
                       fieldImmediatelyBelowMeaning, existingValueLoaded, saved,
-                      tagsPreserved, persisted, listBadgeUpdated, detailBadgeUpdated
-                    };
-                """)
+                      tagsPreserved, persisted, listBadgeUpdated, detailBadgeUpdated, saveSucceeded
+                    });
+                    })().catch(error => done({error:String(error?.message || error)}));
+                """, secondary_field, secondary_input_id, f".{profile['secondary_badges'][0]}", f".{profile['secondary_badges'][1]}")
                 self.assert_true(
-                    bool(jp_kr_meaning_lifecycle and all(jp_kr_meaning_lifecycle.values())),
-                    f"[{lang_name}专属] 浏览器编辑弹窗-韩文释义回填、保存、持久化及 Badge 联动",
-                    f"{lang_name}韩文释义编辑全流程失败: {jp_kr_meaning_lifecycle}",
+                    bool(secondary_meaning_lifecycle and all(secondary_meaning_lifecycle.values())),
+                    f"[{lang_name}专属] 浏览器编辑弹窗-{secondary_title}回填、保存、持久化及 Badge 联动",
+                    f"{lang_name}{secondary_title}编辑全流程失败: {secondary_meaning_lifecycle}",
                 )
 
             taxonomy_label_and_custom_tags = driver.execute_script("""
@@ -10632,7 +10843,7 @@ class VocabAppTester:
 
         resource_schema = all(token in sql for token in (
             'create table if not exists public.resource_files',
-            "language text not null default 'jp'", "language in ('kr', 'jp', 'en')",
+            "language text not null default 'jp'", "language in ('kr', 'jp', 'en', 'work')",
             'resource_id text not null', 'mime_type text', 'size bigint', 'sha256 text',
             'sort_order bigint not null default 0', 'order_updated_at bigint not null default 0',
             'add column if not exists sort_order', 'add column if not exists order_updated_at',
@@ -10662,10 +10873,12 @@ class VocabAppTester:
         self.test_file(KR_FILE, "韩语")
         self.test_file(JP_FILE, "日语")
         self.test_file(EN_FILE, "英语")
+        self.test_file(WORK_FILE, "工作术语")
         self.test_supabase_schema()
         self.test_browser_interactions(KR_FILE, "韩语")
         self.test_browser_interactions(JP_FILE, "日语")
         self.test_browser_interactions(EN_FILE, "英语")
+        self.test_browser_interactions(WORK_FILE, "工作术语")
 
         print("\n==================================================")
         print(f"[RESULT] 测试总结: 通过 {self.passed_count} 项 | 失败 {self.failed_count} 项")

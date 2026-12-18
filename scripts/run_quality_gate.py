@@ -27,6 +27,7 @@ def main() -> None:
             "-m",
             "py_compile",
             "test_vocab_apps.py",
+            "scripts/build_work_vocab.py",
             "scripts/validate_project_contract.py",
             "scripts/run_quality_gate.py",
         ],

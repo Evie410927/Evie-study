@@ -106,6 +106,33 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
     language_code = str(language_profile.get("code", ""))
     if not language_code:
         fail(errors, f"{relative_path}: 质量契约缺少语言 profile")
+    app_class = str(language_profile.get("appClass", ""))
+    speech_locale = str(language_profile.get("speechLocale", ""))
+    secondary_field = language_profile.get("secondaryMeaningField")
+    secondary_title = language_profile.get("secondaryMeaningTitle")
+    secondary_input_id = language_profile.get("secondaryMeaningInputId")
+    secondary_option_id = language_profile.get("secondaryMeaningOptionId")
+    secondary_badge_classes = list(language_profile.get("secondaryMeaningBadgeClasses", []))
+    document_title = str(language_profile.get("documentTitle", ""))
+    app_title = str(language_profile.get("appTitle", ""))
+    if app_class and f"class {app_class}" not in content:
+        fail(errors, f"{relative_path}: 应用类应为 {app_class}")
+    if speech_locale and f"utterance.lang = '{speech_locale}'" not in content:
+        fail(errors, f"{relative_path}: 朗读语言应为 {speech_locale}")
+    if document_title and f"<title>{document_title}</title>" not in content:
+        fail(errors, f"{relative_path}: 文档标题应为 {document_title!r}")
+    if app_title and app_title not in content:
+        fail(errors, f"{relative_path}: 页面应用标题应为 {app_title!r}")
+    if language_profile.get("intentionalEmpty") is True:
+        intentional_empty_tokens = (
+            '<span id="count-learning">0</span>',
+            '<span id="count-all">0</span>',
+            "const samples = [];",
+            "var fallbackWords = [];",
+        )
+        for token in intentional_empty_tokens:
+            if token not in content:
+                fail(errors, f"{relative_path}: 契约声明为空词库，但缺少空数据标记 {token}")
     parser = AppContractParser()
     parser.feed(content)
 
@@ -549,20 +576,30 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "partOfSpeech": "词性",
         "meaning": "释义",
         "krMeaning": "韩文释义（JP/EN）",
+        "enMeaning": "英文释义（WORK）",
         "example": "例句",
         "reading": "发音",
         "pronunciationNote": "发音备注",
         "userNote": "说明",
         "similarWords": "相近词汇",
     }:
-        fail(errors, "质量契约：Excel 导出必须包含八个通用字段与 JP/EN 韩文释义字段")
+        fail(errors, "质量契约：Excel 导出必须包含八个通用字段与按语言隔离的第二释义字段")
     if (
         excel_contract.get("defaultSelectedColumns") != ["word", "partOfSpeech", "meaning", "example"]
-        or excel_contract.get("jpAdditionalDefaultSelectedColumns") != ["krMeaning"]
-        or excel_contract.get("jpMeaningColumns") != "separate-meaning-and-krMeaning"
+        or excel_contract.get("additionalDefaultSelectedColumnsByLanguage") != {
+            "kr": [],
+            "jp": ["krMeaning"],
+            "en": ["krMeaning"],
+            "work": ["enMeaning"],
+        }
+        or excel_contract.get("secondaryMeaningColumnsByLanguage") != {
+            "jp": "separate-meaning-and-krMeaning",
+            "en": "separate-meaning-and-krMeaning",
+            "work": "separate-meaning-and-enMeaning",
+        }
         or excel_contract.get("minimumSelectedColumns") != 1
     ):
-        fail(errors, "质量契约：KR 必须默认四列，JP/EN 必须额外默认韩文释义独立列，且至少保留一列")
+        fail(errors, "质量契约：通用默认列与各语言第二释义列必须按 profile 隔离，且至少保留一列")
     if (
         excel_import_contract.get("acceptedExtension") != "xlsx"
         or excel_import_contract.get("legacyWithoutStableIdRequiresFirstColumn") != "word"
@@ -586,7 +623,13 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
             fail(errors, f"{relative_path}: Excel 导出按钮必须紧随 Excel 导入按钮")
         if quick_add_button["previous_sibling_id"] != excel_contract["buttonId"]:
             fail(errors, f"{relative_path}: 新增词条按钮必须紧随 Excel 导出按钮")
-    special_language_flag = "isEnglish" if language_code == "en" else "isJapanese"
+    special_language_flag = {
+        "en": "isEnglish",
+        "work": "isWork",
+    }.get(language_code, "isJapanese")
+    implementation_secondary_field = str(secondary_field or "krMeaning")
+    implementation_secondary_title = str(secondary_title or "韩文释义")
+    implementation_secondary_option_id = str(secondary_option_id or "excelExportKrMeaningOption")
     required_excel_tokens = (
         'id="excelExportModal"',
         "this.excelExportScope = 'all'",
@@ -596,16 +639,16 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         'id="excelExportRatingPanel"',
         'id="excelExportColumnsPanel"',
         'name="excelExportColumn"',
-        "? ['word', 'partOfSpeech', 'meaning', 'krMeaning', 'example']",
-        "new Set(['word', 'partOfSpeech', 'meaning', 'krMeaning', 'example', 'reading', 'pronunciationNote', 'userNote', 'similarWords'])",
+        f"? ['word', 'partOfSpeech', 'meaning', '{implementation_secondary_field}', 'example']",
+        f"new Set(['word', 'partOfSpeech', 'meaning', '{implementation_secondary_field}', 'example', 'reading', 'pronunciationNote', 'userNote', 'similarWords'])",
         "this.excelExportSelectedColumns.size === 0",
         "请至少选择一个导出列",
         "some(tag => selected.has(",
         "this.excelExportRatings.has(this.normalizeExcelExportRating(word?.rating))",
         "const firstExample = this.getParsedExamples(word)[0]",
         f"{special_language_flag} ? '中文释义' : '中文意思'",
-        "title: '韩文释义'",
-        'id="excelExportKrMeaningOption"',
+        f"title: '{implementation_secondary_title}'",
+        f'id="{implementation_secondary_option_id}"',
         "window.showSaveFilePicker",
         "await fileHandle.createWritable()",
         "浏览器默认下载位置",
@@ -634,8 +677,8 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "parseVocabularyXlsxFile(file)",
         "prepareVocabularyExcelImport(rows)",
         "'__EVIE_WORD_ID__'",
-        f"if ({special_language_flag}) definitions.push({{ key: 'krMeaning', title: '韩文释义' }})",
-        "target.krMeaning = value.trim()",
+        f"if ({special_language_flag}) definitions.push({{ key: '{implementation_secondary_field}', title: '{implementation_secondary_title}' }})",
+        f"target.{implementation_secondary_field} = value.trim()",
         "旧版文件没有词条标识时，第一列表头必须保持为“单词”",
         "第一行字段名称被修改、重复或顺序不正确",
         "第 ${item.excelRow} 行的词条标识不存在",
@@ -650,7 +693,44 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
     for token in required_excel_import_tokens:
         if token not in content:
             fail(errors, f"{relative_path}: Excel 严格回导缺少实现标记 {token}")
+    if secondary_field:
+        secondary_field = str(secondary_field)
+        if not secondary_input_id or parser.elements_by_id.get(str(secondary_input_id)) is None:
+            fail(errors, f"{relative_path}: 缺少第二释义输入框 #{secondary_input_id}")
+        if secondary_title and f">{secondary_title}</" not in content:
+            fail(errors, f"{relative_path}: 缺少第二释义标题 {secondary_title}")
+        for badge_class in secondary_badge_classes:
+            if f".{badge_class}" not in content or f'class="{badge_class}"' not in content:
+                fail(errors, f"{relative_path}: 第二释义缺少 {badge_class} 样式或渲染")
+        secondary_tokens = (
+            f"word.{secondary_field}",
+            f"w.{secondary_field}",
+            f"target.{secondary_field} = value.trim()",
+            f"'{secondary_field}'",
+        )
+        for token in secondary_tokens:
+            if token not in content:
+                fail(errors, f"{relative_path}: 第二释义未完整接入展示、保存、云字段或 Excel：缺少 {token}")
+        if language_code == "work":
+            for forbidden_token in ('id="inputKrMeaning"', 'value="krMeaning"', "word.krMeaning", "w.krMeaning"):
+                if forbidden_token in content:
+                    fail(errors, f"{relative_path}: WORK 必须只使用 enMeaning，仍残留 {forbidden_token}")
+
+    expected_search_fields = contract.get("dataContracts", {}).get("mainSearch", {}).get(f"{language_code}Fields", [])
+    search_method_match = re.search(
+        r"getSearchFilteredWords\(\)\s*\{(.*?)\n\s*toggleTagDropdown\(",
+        content,
+        re.DOTALL,
+    )
+    if not search_method_match:
+        fail(errors, f"{relative_path}: 无法定位主搜索字段实现")
+    else:
+        search_method = search_method_match.group(1)
+        for field in expected_search_fields:
+            if f"w.{field}" not in search_method:
+                fail(errors, f"{relative_path}: 主搜索缺少契约字段 {field}")
     if resource_contract.get("localIsolation") == "filter-by-current-language":
+        allowed_resource_languages = resource_contract.get("allowedLanguages", [])
         required_resource_language_tokens = (
             "this.RESOURCE_DB_VERSION = 3",
             f"this.RESOURCE_LANGUAGE = '{language_code}'",
@@ -661,6 +741,7 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
             "language=eq.${encodeURIComponent(this.RESOURCE_LANGUAGE)}",
             "on_conflict=user_id,language,resource_id",
             "${userId}/${this.RESOURCE_LANGUAGE}/${record.id}/${record.id}.${extension}",
+            f"{repr(allowed_resource_languages)}.includes",
         )
         for token in required_resource_language_tokens:
             if token not in content:
@@ -917,7 +998,7 @@ def main() -> None:
             print(f"  - {error}")
         raise SystemExit(1)
 
-    print("[CONTRACT][PASS] 架构决策、三端 DOM 和质量门禁配置一致。")
+    print("[CONTRACT][PASS] 架构决策、四端 DOM 和质量门禁配置一致。")
 
 
 if __name__ == "__main__":
