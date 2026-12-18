@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contractVersion": "2026-12-18.1",
+  "contractVersion": "2026-12-18.3",
   "authority": {
     "qualityContract": "config/quality-contract.json",
     "architecture": "docs/architecture.md",
@@ -29,7 +29,8 @@
       "docs/decisions/ADR-022-word-part-of-speech-multi-select.md",
       "docs/decisions/ADR-023-example-image-ocr.md",
       "docs/decisions/ADR-024-english-vocabulary-app.md",
-      "docs/decisions/ADR-025-work-it-vocabulary-app.md"
+      "docs/decisions/ADR-025-work-it-vocabulary-app.md",
+      "docs/decisions/ADR-026-work-spreadsheet-seed-import.md"
     ]
   },
   "mirroredApps": [
@@ -122,8 +123,51 @@
       "sourceExampleTitle": "韩中例句",
       "documentTitle": "卡欧随身韩语 IT 术语单词本 WORK v5.0",
       "appTitle": "卡欧每天学WORK💪",
-      "builtInWordCount": 0,
-      "intentionalEmpty": true
+      "builtInWordCount": 2732,
+      "intentionalEmpty": false,
+      "seedImport": {
+        "sourceKind": "userSpreadsheetImport",
+        "dataFile": "data/work_vocab_seed.json",
+        "sourceWorkbook": "べんきょう 副本.xlsx",
+        "sourceWorkbookSha256": "ecaac89dd6d62655e8b40e89c20eb25e3d552fa18b9681810215462898f12b59",
+        "worksheet": "★IT常用★",
+        "firstDataRow": 1,
+        "lastDataRow": 2957,
+        "columnMapping": {
+          "A": "meaning",
+          "B": "enMeaning",
+          "C": "word"
+        },
+        "ignoredColumns": ["D-and-later"],
+        "lineNormalization": "normalize-CRLF-and-CR-to-LF-trim-non-empty-segments-join-in-source-order",
+        "multilineDelimiter": "/",
+        "rawRowsWithNonEmptyWord": 2817,
+        "skippedRowsWithEmptyWord": 140,
+        "duplicateWordGroups": 78,
+        "mergedDuplicateRows": 85,
+        "outputWordCount": 2732,
+        "blankMeaningCount": 189,
+        "blankEnMeaningCount": 487,
+        "duplicateMerge": "stable-source-order-deduplicate-non-empty-meaning-and-enMeaning-then-join-with-slash",
+        "existingEntryIdentity": "stable-id-only",
+        "legacyUnmarkedEntryOwnership": "user-owned",
+        "sameWordDifferentId": "preserve-both",
+        "existingNonSeedEntryMutation": "forbidden",
+        "migrationCreatesDeletionTombstones": false,
+        "deletedSeedIdBehavior": "do-not-reinsert",
+        "exactSeedIdUpgrade": "only-proven-seed-with-user-protection",
+        "defaultMastered": false,
+        "preserveNonKoreanWordContent": true,
+        "allowedEmptyFields": [
+          "meaning",
+          "enMeaning",
+          "reading",
+          "partOfSpeech",
+          "examples",
+          "example",
+          "exampleTrans"
+        ]
+      }
     }
   },
   "allowedLanguageDifferences": [
@@ -132,7 +176,7 @@
     "storage and cloud language keys",
     "JP and EN krMeaning field and badge",
     "WORK enMeaning field and badge",
-    "intentional-empty built-in vocabulary declared by language profile"
+    "profile-declared built-in vocabulary source and sparse user-spreadsheet seed fields"
   ],
   "uiContracts": {
     "pagination": {

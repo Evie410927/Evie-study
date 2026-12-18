@@ -97,6 +97,184 @@ def require_file(errors: list[str], relative_path: str) -> Path:
     return path
 
 
+def extract_literal_json_array(content: str, declaration: str) -> list[object] | None:
+    match = re.search(rf"{re.escape(declaration)}\s*=\s*(\[.*?\]);", content, re.DOTALL)
+    if not match:
+        return None
+    try:
+        parsed = json.loads(match.group(1), strict=False)
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, list) else None
+
+
+def validate_seed_import(
+    errors: list[str],
+    relative_path: str,
+    content: str,
+    language_profile: dict[str, object],
+) -> None:
+    seed_contract = language_profile.get("seedImport")
+    if not isinstance(seed_contract, dict):
+        return
+    if language_profile.get("intentionalEmpty") is not False:
+        fail(errors, f"{relative_path}: 非空表格种子 profile 不得继续声明 intentionalEmpty")
+    data_file = str(seed_contract.get("dataFile") or "")
+    seed_path = require_file(errors, data_file)
+    if not seed_path.is_file():
+        return
+    try:
+        seed_document = json.loads(seed_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        fail(errors, f"{data_file}: 无法解析 WORK 表格种子: {error}")
+        return
+    manifest = seed_document.get("manifest") if isinstance(seed_document, dict) else None
+    entries = seed_document.get("entries") if isinstance(seed_document, dict) else None
+    if not isinstance(manifest, dict) or not isinstance(entries, list):
+        fail(errors, f"{data_file}: 顶层必须包含 manifest 对象与 entries 数组")
+        return
+
+    manifest_contract_keys = (
+        "sourceKind",
+        "sourceWorkbook",
+        "sourceWorkbookSha256",
+        "worksheet",
+        "firstDataRow",
+        "lastDataRow",
+        "columnMapping",
+        "ignoredColumns",
+        "lineNormalization",
+        "multilineDelimiter",
+        "rawRowsWithNonEmptyWord",
+        "skippedRowsWithEmptyWord",
+        "duplicateWordGroups",
+        "mergedDuplicateRows",
+        "outputWordCount",
+        "blankMeaningCount",
+        "blankEnMeaningCount",
+        "duplicateMerge",
+        "defaultMastered",
+        "preserveNonKoreanWordContent",
+        "allowedEmptyFields",
+    )
+    if manifest.get("schemaVersion") != 1:
+        fail(errors, f"{data_file}: manifest.schemaVersion 必须为 1")
+    for key in manifest_contract_keys:
+        if manifest.get(key) != seed_contract.get(key):
+            fail(errors, f"{data_file}: manifest.{key} 与质量契约不一致")
+
+    expected_migration_contract = {
+        "existingEntryIdentity": "stable-id-only",
+        "legacyUnmarkedEntryOwnership": "user-owned",
+        "sameWordDifferentId": "preserve-both",
+        "existingNonSeedEntryMutation": "forbidden",
+        "migrationCreatesDeletionTombstones": False,
+        "deletedSeedIdBehavior": "do-not-reinsert",
+        "exactSeedIdUpgrade": "only-proven-seed-with-user-protection",
+    }
+    for key, expected_value in expected_migration_contract.items():
+        if seed_contract.get(key) != expected_value:
+            fail(errors, f"{relative_path}: seedImport.{key} 必须为 {expected_value!r}")
+
+    migration_fragments = (
+        "const stableIdOnlySeedMigration = samples.some(item => item && item.sourceKind === 'userSpreadsheetImport');",
+        "if (!stableIdOnlySeedMigration) {",
+        "(!stableIdOnlySeedMigration && deletedWords.has(item.word))",
+        "const wordMatchIndex = stableIdOnlySeedMigration ? -1",
+        "const idx = idMatchIndex !== -1 ? idMatchIndex : wordMatchIndex;",
+        "const isProvenSpreadsheetSeed = !stableIdOnlySeedMigration || old.sourceKind === item.sourceKind;",
+    )
+    if not all(fragment in content for fragment in migration_fragments):
+        fail(errors, f"{relative_path}: 缺少 WORK 表格种子的稳定 ID 追加式迁移保护")
+
+    expected_count = int(seed_contract.get("outputWordCount") or 0)
+    if expected_count <= 0 or language_profile.get("builtInWordCount") != expected_count or len(entries) != expected_count:
+        fail(errors, f"{relative_path}: builtInWordCount、seed outputWordCount 与 entries 数量必须一致且非零")
+    samples = extract_literal_json_array(content, "const samples")
+    fallback_words = extract_literal_json_array(content, "var fallbackWords")
+    if samples != entries or fallback_words != entries:
+        fail(errors, f"{relative_path}: literal samples/fallbackWords 必须与版本化 WORK 种子完全一致")
+    for element_id in ("count-all", "count-learning"):
+        count_match = re.search(rf'id="{element_id}"[^>]*>(\d+)</span>', content)
+        if not count_match or int(count_match.group(1)) != expected_count:
+            fail(errors, f"{relative_path}: #{element_id} 必须静态显示 {expected_count}")
+
+    allowed_entry_keys = {
+        "id", "word", "reading", "meaning", "enMeaning", "partOfSpeech", "tags",
+        "example", "exampleTrans", "examples", "mastered", "reviewCount", "rating",
+        "manualSimilarWordIds", "hiddenSimilarWordIds", "autoSimilarWordIds",
+        "contentRevision", "sourceKind", "sourceRows", "createdAt",
+    }
+    source_kind = seed_contract.get("sourceKind")
+    ids: list[str] = []
+    words: list[str] = []
+    flattened_rows: list[int] = []
+    previous_created_at: int | None = None
+    entries_valid = True
+    for entry in entries:
+        source_rows = entry.get("sourceRows") if isinstance(entry, dict) else None
+        if not isinstance(entry, dict) or not isinstance(source_rows, list) or not source_rows:
+            entries_valid = False
+            break
+        if not all(isinstance(row, int) for row in source_rows):
+            entries_valid = False
+            break
+        first_row = source_rows[0]
+        created_at = entry.get("createdAt")
+        entries_valid = entries_valid and (
+            set(entry).issubset(allowed_entry_keys)
+            and entry.get("sourceKind") == source_kind == "userSpreadsheetImport"
+            and source_rows == sorted(source_rows)
+            and entry.get("id") == f"work_benkyou_{first_row:04d}"
+            and bool(str(entry.get("word") or "").strip())
+            and not any(char in str(entry.get(field) or "") for field in ("word", "meaning", "enMeaning") for char in ("\r", "\n"))
+            and entry.get("mastered") is False
+            and entry.get("rating") == 0
+            and entry.get("reviewCount") == 0
+            and entry.get("contentRevision") == 1
+            and entry.get("reading") == ""
+            and entry.get("partOfSpeech") == ""
+            and entry.get("example") == ""
+            and entry.get("exampleTrans") == ""
+            and entry.get("examples") == []
+            and entry.get("tags") == []
+            and entry.get("manualSimilarWordIds") == []
+            and entry.get("hiddenSimilarWordIds") == []
+            and entry.get("autoSimilarWordIds") == []
+            and isinstance(created_at, int)
+            and (previous_created_at is None or previous_created_at > created_at)
+        )
+        previous_created_at = created_at if isinstance(created_at, int) else previous_created_at
+        ids.append(str(entry.get("id") or ""))
+        words.append(str(entry.get("word") or ""))
+        flattened_rows.extend(source_rows)
+    if not entries_valid:
+        fail(errors, f"{data_file}: 词条字段、稳定 ID、稀疏值、来源行或学习中默认状态不符合 ADR-026")
+    if len(ids) != len(set(ids)) or len(words) != len(set(words)):
+        fail(errors, f"{data_file}: 稳定 ID 与合并后的 word 必须各自唯一")
+    if len(flattened_rows) != len(set(flattened_rows)) or len(flattened_rows) != seed_contract.get("rawRowsWithNonEmptyWord"):
+        fail(errors, f"{data_file}: sourceRows 必须无重复覆盖全部 C 非空源行")
+    first_row = int(seed_contract.get("firstDataRow") or 0)
+    last_row = int(seed_contract.get("lastDataRow") or 0)
+    if any(row < first_row or row > last_row for row in flattened_rows):
+        fail(errors, f"{data_file}: sourceRows 超出契约数据行范围")
+    duplicate_groups = sum(1 for entry in entries if len(entry.get("sourceRows") or []) > 1)
+    merged_rows = sum(max(0, len(entry.get("sourceRows") or []) - 1) for entry in entries)
+    if duplicate_groups != seed_contract.get("duplicateWordGroups") or merged_rows != seed_contract.get("mergedDuplicateRows"):
+        fail(errors, f"{data_file}: 重复 C 合并组数或合并行数不符合契约")
+    if sum(not str(entry.get("meaning") or "") for entry in entries) != seed_contract.get("blankMeaningCount"):
+        fail(errors, f"{data_file}: 空 meaning 数量不符合契约")
+    if sum(not str(entry.get("enMeaning") or "") for entry in entries) != seed_contract.get("blankEnMeaningCount"):
+        fail(errors, f"{data_file}: 空 enMeaning 数量不符合契约")
+
+    word_list_start = content.find('<div id="wordList" class="word-list">')
+    pagination_start = content.find('<div id="paginationBar"', word_list_start)
+    static_word_list = content[word_list_start:pagination_start] if word_list_start >= 0 and pagination_start >= 0 else ""
+    static_ids = re.findall(r'<div class="word-card" data-id="([^"]+)"', static_word_list)
+    if static_ids != ids[:20]:
+        fail(errors, f"{relative_path}: 预渲染前 20 张卡必须与 WORK 种子源顺序一致")
+
+
 def validate_app(errors: list[str], relative_path: str, contract: dict[str, object]) -> None:
     path = require_file(errors, relative_path)
     if not path.is_file():
@@ -133,6 +311,7 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         for token in intentional_empty_tokens:
             if token not in content:
                 fail(errors, f"{relative_path}: 契约声明为空词库，但缺少空数据标记 {token}")
+    validate_seed_import(errors, relative_path, content, language_profile)
     parser = AppContractParser()
     parser.feed(content)
 

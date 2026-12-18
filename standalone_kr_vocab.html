@@ -51214,6 +51214,7 @@ class KrVocabApp {
     const changedIds = [];
     const userChangedIds = [];
     const reconciliationTime = Date.now();
+    const stableIdOnlySeedMigration = samples.some(item => item && item.sourceKind === 'userSpreadsheetImport');
     const getCachePriority = word => {
       const pendingMeta = this.getPendingCloudMeta(pendingCloudChanges[String(word && word.id || '')]);
       return [
@@ -51233,7 +51234,7 @@ class KrVocabApp {
       return current;
     };
     const uniqueCachedIds = new Map();
-    this.words.forEach(word => {
+      this.words.forEach(word => {
       const idKey = word && word.id ? `id:${String(word.id)}` : `word:${String(word && word.word || '').trim()}`;
       if (!uniqueCachedIds.has(idKey)) {
         uniqueCachedIds.set(idKey, word);
@@ -51246,8 +51247,10 @@ class KrVocabApp {
       if (Number(preferred.userEditedAt || 0) > 0 || this.getPendingCloudMeta(pendingCloudChanges[String(preferred.id)]).source === 'user') userChangedIds.push(String(preferred.id));
       else changedIds.push(String(preferred.id));
     });
-    const uniqueCachedWords = new Map();
-    uniqueCachedIds.forEach(word => {
+    this.words = Array.from(uniqueCachedIds.values());
+    if (!stableIdOnlySeedMigration) {
+      const uniqueCachedWords = new Map();
+      uniqueCachedIds.forEach(word => {
       const legacyWord = String(word && word.word || '').trim();
       const renamedWord = legacyWord === '어그로를 붙다' ? '어그로를 끌다' : (legacyWord === '떼려야 뗼 수 없는' ? '떼려야 뗄 수 없는' : legacyWord);
       const normalizedWord = renamedWord === legacyWord ? word : { ...word, word: renamedWord };
@@ -51262,13 +51265,15 @@ class KrVocabApp {
         if (Number(preferred.userEditedAt || 0) > 0 || this.getPendingCloudMeta(pendingCloudChanges[String(preferred.id)]).source === 'user') userChangedIds.push(String(preferred.id));
         else changedIds.push(String(preferred.id));
       }
-    });
-    if (uniqueCachedWords.size !== this.words.length) changed = true;
-    this.words = Array.from(uniqueCachedWords.values());
+      });
+      if (uniqueCachedWords.size !== this.words.length) changed = true;
+      this.words = Array.from(uniqueCachedWords.values());
+    }
     samples.forEach(item => {
-      if (deletedIds.has(String(item.id)) || deletedWords.has(item.word)) return;
+      if (deletedIds.has(String(item.id)) || (!stableIdOnlySeedMigration && deletedWords.has(item.word))) return;
       const idMatchIndex = this.words.findIndex(w => String(w && w.id || '') === String(item.id));
-      const idx = idMatchIndex !== -1 ? idMatchIndex : this.words.findIndex(w => w.word === item.word);
+      const wordMatchIndex = stableIdOnlySeedMigration ? -1 : this.words.findIndex(w => w.word === item.word);
+      const idx = idMatchIndex !== -1 ? idMatchIndex : wordMatchIndex;
       if (idx === -1) {
         this.words.push({ ...item, updatedAt: reconciliationTime });
         count++;
@@ -51282,7 +51287,8 @@ class KrVocabApp {
         const hasNewerContent = Number(item.contentRevision || 0) > Number(old.contentRevision || 0);
         const pendingMeta = this.getPendingCloudMeta(pendingCloudChanges[String(old.id)]);
         const hasProtectedUserEdit = Number(old.userEditedAt || 0) > 0 || pendingMeta.source === 'user';
-        if (!hasProtectedUserEdit && (hasNewerContent || oldExLines.length < itemExLines.length || !old.example || old.example.includes('표현을 정확하게') || old.meaning.includes('核心') || old.meaning.includes('色彩的') || old.meaning.includes('干，做') || old.exampleTrans.includes('发生了') || old.exampleTrans.includes('显得非常') || old.meaning.startsWith('韩语') || /[가-힣]/.test(old.meaning) || /[가-힣]/.test(old.exampleTrans))) {
+        const isProvenSpreadsheetSeed = !stableIdOnlySeedMigration || old.sourceKind === item.sourceKind;
+        if (isProvenSpreadsheetSeed && !hasProtectedUserEdit && (hasNewerContent || oldExLines.length < itemExLines.length || !old.example || old.example.includes('표현을 정확하게') || old.meaning.includes('核心') || old.meaning.includes('色彩的') || old.meaning.includes('干，做') || old.exampleTrans.includes('发生了') || old.exampleTrans.includes('显得非常') || old.meaning.startsWith('韩语') || /[가-힣]/.test(old.meaning) || /[가-힣]/.test(old.exampleTrans))) {
           this.words[idx] = { ...old, id: item.id, example: item.example, exampleTrans: item.exampleTrans, examples: Array.isArray(item.examples) ? item.examples.map(example => ({ ...example })) : [], meaning: item.meaning, reading: item.reading, contentRevision: Number(item.contentRevision || old.contentRevision || 0), updatedAt: reconciliationTime };
           changed = true;
           changedIds.push(String(item.id));

@@ -30,8 +30,9 @@
 | `standalone_kr_vocab.html` | 韩语数据和完整应用运行时 | 四端镜像、无第二释义特例、存储迁移、浏览器回归 |
 | `standalone_jp_vocab.html` | 日语数据和完整应用运行时 | 四端镜像、`krMeaning` 特例、`jp` 分区、浏览器回归 |
 | `standalone_en_vocab.html` | 英语数据和完整应用运行时 | 四端镜像、`krMeaning`、`en` 分区、浏览器回归 |
-| `standalone_work_vocab.html` | 韩语 IT 术语与完整应用运行时 | 四端镜像、`enMeaning`、韩语内容管线、`work` 分区、空库回归 |
-| `scripts/build_work_vocab.py` | 从 JP 结构基线确定性生成 WORK 页面，并转换为韩语内容管线、`enMeaning`、`work` 隔离和空库数据 | 生成结果可重复、不得复制 JP 词条、四端镜像与 profile 差异回归 |
+| `standalone_work_vocab.html` | 韩语 IT 术语与完整应用运行时 | 四端镜像、`enMeaning`、韩语内容管线、`work` 分区、2732 条表格种子回归 |
+| `data/work_vocab_seed.json` | WORK 用户表格种子的版本化规范数据与来源审计信息 | 源工作簿哈希、A/B/C 映射、空 C 跳过、多行 `/` 归一化、重复词条合并与全量学习中 |
+| `scripts/build_work_vocab.py` | 从 JP 结构基线确定性生成 WORK 页面，并转换为韩语内容管线、`enMeaning`、`work` 隔离，同时注入版本化 WORK 种子 | 生成结果可重复、不得复制 JP 词条、种子与静态计数一致、四端镜像与 profile 差异回归 |
 | `supabase_vocab_sync.sql` | 云端数据结构、主键和 RLS | 前端 payload、认证、分页和版本协议 |
 | `test_vocab_apps.py` | 静态契约及真实浏览器回归 | 四端对称覆盖、测试隔离和可重复性 |
 | `AGENTS.md`、`rules/` | AI 行为、语言学习与交付流程 | 不得与质量契约和已接受 ADR 冲突 |
@@ -75,7 +76,7 @@
 34. 例句区的截图剪贴板入口与截图文件入口共用 `30 × 30px` 方形尺寸，前者只显示 `📋` 并以 `title`、`aria-label` 承载完整说明；纯文本入口仍是带“粘贴文本”可见标签的独立按钮，避免三个相邻入口占用过多横向空间且不混淆文本与图片路径。
 35. 列表卡片与详情弹窗的发音备注原位编辑必须遵守与完整词条编辑相同的两层耐久原则。点击读音旁 `＋` 只展开空白输入框，不写存储、不显示失败；非空新增、全文替换或删除先验证 localStorage，失败时等待本次 `saveData()` 排队的 IndexedDB 快照。任一层确认成功后才刷新列表与详情并提示成功；双层均失败时恢复 `pronunciationNote`、时间元数据、自动 `发音` Tag 与待同步状态，保留原位草稿并只提示一次失败。KR/JP/EN/WORK 四端实现与测试镜像一致。
 36. 列表、详情、复习和相近表达中的“学习中/已掌握”按钮共用 `toggleMastered()` 耐久事务。切换前保存完整词库与待上传状态，先验证 localStorage；失败时等待同一次排队的 IndexedDB 快照，任一层成功后才同步所有状态控件、统计与列表并提示成功。等待期间禁用同词条状态控件并拒绝第二次事务；两层都失败时恢复 `mastered`、更新时间、字段元数据与待上传状态，再把所有视图恢复为原状态并只提示一次失败。
-37. WORK 是由质量契约声明的 intentional-empty 应用：`WorkVocabApp` 以 `language=work` 独立运行，内容语言采用 KR 的韩语处理 profile，双释义交互采用 JP 式结构但第二字段固定为 `enMeaning`。首次启动、清空词库或存储不可用时只显示空状态，不得从 KR/JP/EN 补入样本；`meaning` 与 `enMeaning` 分别保存中文释义和英文对应术语，并共同参与完整词条的耐久保存与逐字段云同步。
+37. `WorkVocabApp` 以 `language=work` 独立运行，普通新增内容采用 KR 的韩语处理 profile，双释义交互采用 JP 式结构但第二字段固定为 `enMeaning`。WORK 的初始数据由 `data/work_vocab_seed.json` 提供 2732 条 `sourceKind=userSpreadsheetImport` 种子：源表 A/B/C 分别映射 `meaning/enMeaning/word`，C 空跳过，单元格换行的非空段以 `/` 连接，同一 C 按源序合并不同 A/B，全部 `mastered=false`。该来源是用户数据的逐字保真导入，允许 A/B、读音、词性与例句为空，并允许 C 保留源表中的非韩文或混合内容；构建和装载过程不得猜测或补造。首次启动或当前 WORK 词库为空时只装载 WORK 种子，不得从 KR/JP/EN 补入样本。已有 WORK 数据的种子迁移仅按稳定 ID 追加：未明确标记为同来源种子的旧卡一律视为用户数据，同词不同 ID 必须并存，禁止按词名去重、覆盖、改 ID 或生成墓碑；只有同 ID 同来源的种子可在用户编辑保护下按修订升级。稳定 ID、用户编辑保护、删除墓碑、耐久保存与逐字段云同步继续生效。
 
 ## 变更影响路径
 

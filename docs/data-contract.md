@@ -5,11 +5,11 @@
 | 字段 | 约束 |
 |---|---|
 | `id` | 字符串稳定标识；改词名不能生成重复卡片 |
-| `word` | 必填的词或表达正文；KR/WORK 为韩语，JP 为日语，EN 为英语 |
+| `word` | 必填的词或表达正文；普通 KR/WORK 内容为韩语，JP 为日语，EN 为英语。WORK `sourceKind=userSpreadsheetImport` 保留用户源表 C 列的非空原文，允许非韩文或混合文字，但不得为空 |
 | `reading` | 仅存放规范读音；不得混入释义 |
-| `partOfSpeech` | 必填的独立词性字符串；单值旧数据原样兼容，多值按用户顺序去重并统一以 `、` 连接（如 `动词、短语`）。读取时兼容中英文逗号、分号及换行；每个词性独立展示和参与筛选，任何词性均不得重复写入自定义 Tag |
-| `meaning` | 四端共用的纯净中文释义；不得包含读音、第二释义或占位翻译 |
-| `examples` | `{example, trans}` 数组；两列必须成对出现。AI 新建词条初始至少三组，用户可随后删除至零组 |
+| `partOfSpeech` | 必填的独立词性字符串；单值旧数据原样兼容，多值按用户顺序去重并统一以 `、` 连接（如 `动词、短语`）。读取时兼容中英文逗号、分号及换行；每个词性独立展示和参与筛选，任何词性均不得重复写入自定义 Tag。WORK 用户表格种子未提供词性时允许为空，不得猜测 |
+| `meaning` | 四端共用的中文释义；不得混入读音、第二释义或自动占位翻译。WORK 用户表格种子严格映射 A 列并允许为空或保留用户原文 |
+| `examples` | `{example, trans}` 数组；两列必须成对出现。AI 新建或生成词条初始至少三组，用户可随后删除至零组；WORK 用户表格种子没有例句来源时允许空数组且不得补造 |
 | `example` / `exampleTrans` | 与 `examples` 同步的兼容字段 |
 | `tags` | 用户管理的自定义标签数组 |
 | `userNote` | 单词内容解释备注；以卡片下方 `【…】` 形式展示，通过完整词条编辑器维护；与标题行发音备注完全独立 |
@@ -22,7 +22,20 @@
 | `fieldUpdatedAt` | 云同步逐字段冲突合并时间戳 |
 | `userEditedAt` | 阻止内置样本覆盖用户修改 |
 | `krMeaning` | JP 与 EN 允许的韩文对应表达；KR/WORK 不使用 |
-| `enMeaning` | WORK 专属英文对应术语；只保存英文表达，不与中文 `meaning` 混合；KR/JP/EN 不使用 |
+| `enMeaning` | WORK 专属英文对应术语；普通新增词只保存英文表达，不与中文 `meaning` 混合；WORK 用户表格种子严格映射并保留 B 列原文（允许为空或存在源表不规则内容）；KR/JP/EN 不使用 |
+| `sourceKind` | 可选来源标识；`userSpreadsheetImport` 仅用于 ADR-026 定义的 WORK 用户表格保真种子，并启用其受限稀疏字段例外 |
+| `sourceRows` | WORK 用户表格种子的原始工作表行号数组；用于重复合并审计，不参与显示、搜索或云端关系计算 |
+
+## WORK 用户表格种子契约
+
+- 权威规范数据为 `data/work_vocab_seed.json`。源工作簿为 `べんきょう 副本.xlsx`，SHA-256 为 `ecaac89dd6d62655e8b40e89c20eb25e3d552fa18b9681810215462898f12b59`，只读取 `★IT常用★` 工作表第 1～2957 行；第 1 行是数据而不是表头。
+- 列映射固定为 A→`meaning`、B→`enMeaning`、C→`word`；D 及后续列不进入任何词条字段、备注、Tag、例句或来源正文。
+- 字段规范化只处理排版：统一 CRLF/CR 为 LF，按换行拆分，逐段 `trim` 并丢弃纯空段，再以 ASCII `/` 按原序连接。禁止翻译、纠错、文字系统替换、正则语义裁切或从 D 列补值。
+- 规范化后 C 为空的 140 个实际数据行跳过。C 非空的 2817 行按规范化 `word` 分组；78 个重复组共 85 个额外行按源行顺序合并为一卡，A/B 分别只收集非空且未重复的完整规范值，再以 `/` 连接。最终固定为 2732 条。
+- 最终种子中 189 条 `meaning` 为空、487 条 `enMeaning` 为空；这些空值是用户明确要求保留的源数据，不得替换为占位符。C 中的纯英文、中文说明或混合文字同样原样保留。
+- 每条种子必须具有唯一稳定 ID、`sourceKind=userSpreadsheetImport`、非空 `sourceRows`、`mastered=false`、`reviewCount=0`、`rating=0`、空 Tag、空相近关系、空读音、空词性和空例句。稀疏字段例外只适用于该来源，不能扩散到 AI 生成、新建表单或其他语言数据。
+- 种子进入已有 WORK 词库时只按稳定 `id` 判断身份。任何非种子旧记录都视为用户数据，即使没有 `sourceKind`、`userEditedAt` 或 pending 元数据，也不得按 `word` 去重、兼容匹配、覆盖、改 ID、删除或创建墓碑；同词不同 ID 必须同时保留。只有相同 ID、相同 `sourceKind=userSpreadsheetImport` 的明确种子可按更高 `contentRevision` 升级，并继续受用户编辑与用户 pending 保护。删除记录只以稳定种子 ID 阻止对应种子复活；源表重复 C 的按词合并不得用于运行时用户卡。
+- `scripts/build_work_vocab.py` 必须把同一份规范数据确定性注入运行时 `samples`、失效保护 `fallbackWords`、静态计数与预渲染内容。四个消费者的词条 ID、数量、映射与学习状态必须一致；构建产物不得依赖 Downloads 目录。
 
 ## 例句图片识别草稿契约
 
@@ -70,7 +83,7 @@
 - 启动时同时检查 localStorage 与 IndexedDB。通过受内容指纹保护的保存时间、云端基线、数据更新时间及词条集合判定新旧，恢复较新的有效快照；不得仅因 localStorage 非空就跳过 IndexedDB。两层词库指纹相同时仍须比较待同步词条集合和最大变更时间，IndexedDB 含有 localStorage 缺失的待同步状态时必须恢复完整快照。
 - 云同步改变词库及云端基线时，必须等待至少一层持久化介质确认保存包含两者的一致快照后才报告成功；不得先持久化词库、再异步更新基线并提前结束同步。
 - 对没有有效内容指纹保存时间的历史状态，若 IndexedDB 在排除本地删除墓碑后是 localStorage 的严格超集且不存在本地独有词条，必须先恢复 IndexedDB，再比较可能已被旧版本单独提前写入的云端基线。
-- 内置样本升级必须按稳定 ID 合并，不得复活已删除词或覆盖用户编辑。质量契约声明 `builtInWordCount=0` 且 `intentionalEmpty=true` 的 EN/WORK 不得被普通防空逻辑补入其他语言样本；WORK 初始 `samples`、`fallbackWords` 和静态卡片均为空。
+- 内置样本升级必须按稳定 ID 合并，不得复活已删除词或覆盖用户编辑。EN 继续以 `builtInWordCount=0`、`intentionalEmpty=true` 把空数组视为合法状态；WORK 以 `builtInWordCount=2732`、`intentionalEmpty=false` 在首次启动或当前词库为空时装载本 profile 的用户表格种子，并严格禁止从 KR/JP/EN 补入样本。WORK 表格种子迁移还必须把所有未明确标记为该种子的旧记录视为用户数据，只追加缺失的种子 ID，禁止用同词匹配推断同一身份。
 - KR、JP、EN 与 WORK 使用隔离的存储键和云端 `language=kr|jp|en|work` 值。
 - `autoSimilarWordIds` 在装载时统一清空，展示层只读取人工双向关系。
 - 详情或复习视图新增、删除或拖动相近表达卡片时，直接关系变更必须先验证 localStorage；失败时等待同一次 `saveData()` 排队的 IndexedDB 快照，任一层成功后才报告成功。两层都失败时恢复变更前的双向 `manualSimilarWordIds`、`hiddenSimilarWordIds`、源词条顺序、时间元数据与待上传状态，并只提示一次失败；等待期间阻止重复关系事务。排序只重排当前源词条的 `manualSimilarWordIds`，不得连带覆盖反向词条各自的顺序；新增/编辑词条弹窗中的整卡拖动先只重排 `editingModalSimilarWordIds`，不更新时间、不写本地存储也不进入云同步，点击保存词条后才按该草稿顺序写入当前源词条；关闭弹窗则丢弃草稿排序。新增关系追加到当前草稿或正式顺序末尾。

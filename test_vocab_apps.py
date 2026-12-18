@@ -13,6 +13,7 @@
 """
 
 import os
+import json
 import re
 import sys
 import io
@@ -44,6 +45,22 @@ class VocabAppTester:
         self.passed_count = 0
         self.failed_count = 0
         self.errors = []
+        self.quality_contract = json.loads(
+            (PROJECT_ROOT / "config" / "quality-contract.json").read_text(encoding="utf-8")
+        )
+
+    def is_work_spreadsheet_import(self, item, lang_code):
+        work_profile = self.quality_contract["languageProfiles"]["standalone_work_vocab.html"]
+        seed_import = work_profile.get("seedImport") or {}
+        return bool(
+            lang_code == "work"
+            and item.get("sourceKind") == seed_import.get("sourceKind") == "userSpreadsheetImport"
+        )
+
+    def spreadsheet_import_allows_empty(self, item, field, lang_code):
+        work_profile = self.quality_contract["languageProfiles"]["standalone_work_vocab.html"]
+        seed_import = work_profile.get("seedImport") or {}
+        return self.is_work_spreadsheet_import(item, lang_code) and field in set(seed_import.get("allowedEmptyFields") or [])
 
     def assert_true(self, condition, test_name, error_msg):
         if condition:
@@ -1001,13 +1018,17 @@ class VocabAppTester:
                 for idx, item in enumerate(samples_data):
                     ex = item.get('example', '') or item.get('examples', '')
                     ex_trans = item.get('exampleTrans', '')
-                    if not ex:
+                    if not ex and not (
+                        self.spreadsheet_import_allows_empty(item, 'examples', lang_code)
+                        and self.spreadsheet_import_allows_empty(item, 'example', lang_code)
+                        and self.spreadsheet_import_allows_empty(item, 'exampleTrans', lang_code)
+                    ):
                         cards_examples_non_empty = False
                         print(f"  ⚠️ [{lang_name}] 发现无例句卡片: ID={item.get('id')} Word={item.get('word')}")
             except Exception as err:
                 print(f"  ⚠️ 解析 samples JSON 失败: {err}")
 
-        self.assert_true(cards_examples_non_empty, f"[{lang_name}] 数据集-全量卡片 100% 包含例句与翻译断言", "存在未包含例句的硬编码卡片数据")
+        self.assert_true(cards_examples_non_empty, f"[{lang_name}] 数据集-常规卡片具备例句且仅 WORK 用户表格来源允许稀疏例外", "存在未包含例句且未获来源契约豁免的硬编码卡片数据")
 
         expected_ocr_languages = profile["ocr"]
         example_image_ocr = all(token in content for token in (
@@ -1197,7 +1218,10 @@ class VocabAppTester:
                 taxonomy_cards = json.loads(taxonomy_match.group(1), strict=False)
                 taxonomy_dataset_count += 1
                 if any(
-                    not str(card.get('partOfSpeech') or '').strip()
+                    (
+                        not str(card.get('partOfSpeech') or '').strip()
+                        and not self.spreadsheet_import_allows_empty(card, 'partOfSpeech', lang_code)
+                    )
                     or any(
                         part.strip().lower() in [str(tag).lstrip('#').strip().lower() for tag in (card.get('tags') or [])]
                         for part in re.split(r'[、,，;；\n]+', str(card.get('partOfSpeech') or ''))
@@ -1210,7 +1234,7 @@ class VocabAppTester:
                 taxonomy_data_valid = False
         expected_taxonomy_datasets = profile["expected_taxonomy_datasets"]
         taxonomy_data_valid = taxonomy_data_valid and taxonomy_dataset_count == expected_taxonomy_datasets
-        self.assert_true(taxonomy_data_valid, f"[{lang_name}] 数据迁移-主数据与失效保护数据全量具备独立词性且 Tag 不重复词性", "samples、fallbackWords 或追加数据中仍有首个 Tag 未迁入 partOfSpeech")
+        self.assert_true(taxonomy_data_valid, f"[{lang_name}] 数据迁移-独立词性与表格保真来源例外均符合契约", "samples、fallbackWords 或追加数据存在未获豁免的空词性，或词性仍混入 Tag")
 
         taxonomy_cloud_tracking = "'meaning', 'partOfSpeech', 'example'" in content and 'partOfSpeech,' in content
         self.assert_true(taxonomy_cloud_tracking, f"[{lang_name}] 词性持久化-新增编辑与云端逐字段同步均追踪 partOfSpeech", "独立词性字段未进入保存对象或云同步字段更新时间追踪")
@@ -2637,35 +2661,145 @@ class VocabAppTester:
             )
 
         if lang_code == 'work':
-            work_empty_default_ok = False
-            work_empty_error = ''
+            work_seed_default_ok = False
+            work_seed_error = ''
             try:
-                import json
                 samples_data = json.loads(samples_m.group(1), strict=False) if samples_m else None
                 fallback_data = json.loads(fallback_m.group(1), strict=False) if fallback_m else None
-                contract = json.loads((PROJECT_ROOT / 'config' / 'quality-contract.json').read_text(encoding='utf-8'))
-                work_profile = contract['languageProfiles']['standalone_work_vocab.html']
+                work_profile = self.quality_contract['languageProfiles']['standalone_work_vocab.html']
+                seed_contract = work_profile.get('seedImport') or {}
+                seed_path = PROJECT_ROOT / str(seed_contract.get('dataFile') or '')
+                seed_document = json.loads(seed_path.read_text(encoding='utf-8'))
+                manifest = seed_document.get('manifest') or {}
+                entries = seed_document.get('entries') or []
                 word_list_start = content.index('<div id="wordList" class="word-list">')
                 pagination_start = content.index('<div id="paginationBar"', word_list_start)
                 static_word_list = content[word_list_start:pagination_start]
-                work_empty_default_ok = (
-                    samples_data == []
-                    and fallback_data == []
-                    and int(count_all_m.group(1)) == 0
-                    and int(count_learning_m.group(1)) == 0
-                    and 'class="word-card"' not in static_word_list
-                    and work_profile.get('builtInWordCount') == 0
-                    and work_profile.get('intentionalEmpty') is True
+                static_ids = re.findall(r'<div class="word-card" data-id="([^"]+)"', static_word_list)
+                expected_manifest = {
+                    'sourceKind': seed_contract.get('sourceKind'),
+                    'sourceWorkbook': seed_contract.get('sourceWorkbook'),
+                    'sourceWorkbookSha256': seed_contract.get('sourceWorkbookSha256'),
+                    'worksheet': seed_contract.get('worksheet'),
+                    'firstDataRow': seed_contract.get('firstDataRow'),
+                    'lastDataRow': seed_contract.get('lastDataRow'),
+                    'columnMapping': seed_contract.get('columnMapping'),
+                    'ignoredColumns': seed_contract.get('ignoredColumns'),
+                    'lineNormalization': seed_contract.get('lineNormalization'),
+                    'multilineDelimiter': seed_contract.get('multilineDelimiter'),
+                    'rawRowsWithNonEmptyWord': seed_contract.get('rawRowsWithNonEmptyWord'),
+                    'skippedRowsWithEmptyWord': seed_contract.get('skippedRowsWithEmptyWord'),
+                    'duplicateWordGroups': seed_contract.get('duplicateWordGroups'),
+                    'mergedDuplicateRows': seed_contract.get('mergedDuplicateRows'),
+                    'outputWordCount': seed_contract.get('outputWordCount'),
+                    'blankMeaningCount': seed_contract.get('blankMeaningCount'),
+                    'blankEnMeaningCount': seed_contract.get('blankEnMeaningCount'),
+                    'duplicateMerge': seed_contract.get('duplicateMerge'),
+                    'defaultMastered': seed_contract.get('defaultMastered'),
+                    'preserveNonKoreanWordContent': seed_contract.get('preserveNonKoreanWordContent'),
+                    'allowedEmptyFields': seed_contract.get('allowedEmptyFields'),
+                }
+                expected_migration_contract = {
+                    'existingEntryIdentity': 'stable-id-only',
+                    'legacyUnmarkedEntryOwnership': 'user-owned',
+                    'sameWordDifferentId': 'preserve-both',
+                    'existingNonSeedEntryMutation': 'forbidden',
+                    'migrationCreatesDeletionTombstones': False,
+                    'deletedSeedIdBehavior': 'do-not-reinsert',
+                    'exactSeedIdUpgrade': 'only-proven-seed-with-user-protection',
+                }
+                allowed_entry_keys = {
+                    'id', 'word', 'reading', 'meaning', 'enMeaning', 'partOfSpeech', 'tags',
+                    'example', 'exampleTrans', 'examples', 'mastered', 'reviewCount', 'rating',
+                    'manualSimilarWordIds', 'hiddenSimilarWordIds', 'autoSimilarWordIds',
+                    'contentRevision', 'sourceKind', 'sourceRows', 'createdAt',
+                }
+                entry_ids = [str(item.get('id') or '') for item in entries]
+                entry_words = [str(item.get('word') or '') for item in entries]
+                entries_by_first_row = {item.get('sourceRows', [None])[0]: item for item in entries if item.get('sourceRows')}
+                flattened_source_rows = [row for item in entries for row in (item.get('sourceRows') or [])]
+                duplicate_groups = sum(1 for item in entries if len(item.get('sourceRows') or []) > 1)
+                merged_rows = sum(max(0, len(item.get('sourceRows') or []) - 1) for item in entries)
+                entry_shape_ok = all(
+                    set(item).issubset(allowed_entry_keys)
+                    and item.get('sourceKind') == seed_contract.get('sourceKind') == 'userSpreadsheetImport'
+                    and isinstance(item.get('sourceRows'), list)
+                    and item.get('sourceRows')
+                    and item.get('sourceRows') == sorted(item.get('sourceRows'))
+                    and item.get('id') == f"work_benkyou_{item.get('sourceRows')[0]:04d}"
+                    and str(item.get('word') or '').strip()
+                    and not any(char in str(item.get(field) or '') for field in ('word', 'meaning', 'enMeaning') for char in ('\r', '\n'))
+                    and item.get('mastered') is False
+                    and item.get('rating') == 0
+                    and item.get('reviewCount') == 0
+                    and item.get('contentRevision') == 1
+                    and item.get('reading') == ''
+                    and item.get('partOfSpeech') == ''
+                    and item.get('example') == ''
+                    and item.get('exampleTrans') == ''
+                    and item.get('examples') == []
+                    and item.get('tags') == []
+                    and item.get('manualSimilarWordIds') == []
+                    and item.get('hiddenSimilarWordIds') == []
+                    and item.get('autoSimilarWordIds') == []
+                    for item in entries
+                )
+                work_seed_default_ok = (
+                    manifest.get('schemaVersion') == 1
+                    and all(manifest.get(key) == value for key, value in expected_manifest.items())
+                    and seed_contract.get('sourceWorkbookSha256') == 'ecaac89dd6d62655e8b40e89c20eb25e3d552fa18b9681810215462898f12b59'
+                    and seed_contract.get('worksheet') == '★IT常用★'
+                    and seed_contract.get('columnMapping') == {'A': 'meaning', 'B': 'enMeaning', 'C': 'word'}
+                    and seed_contract.get('ignoredColumns') == ['D-and-later']
+                    and seed_contract.get('multilineDelimiter') == '/'
+                    and seed_contract.get('firstDataRow') == 1
+                    and seed_contract.get('lastDataRow') == 2957
+                    and seed_contract.get('rawRowsWithNonEmptyWord') == 2817
+                    and seed_contract.get('skippedRowsWithEmptyWord') == 140
+                    and seed_contract.get('duplicateWordGroups') == 78
+                    and seed_contract.get('mergedDuplicateRows') == 85
+                    and seed_contract.get('blankMeaningCount') == 189
+                    and seed_contract.get('blankEnMeaningCount') == 487
+                    and set(seed_contract.get('allowedEmptyFields') or []) == {
+                        'meaning', 'enMeaning', 'reading', 'partOfSpeech', 'examples', 'example', 'exampleTrans'
+                    }
+                    and seed_contract.get('defaultMastered') is False
+                    and seed_contract.get('preserveNonKoreanWordContent') is True
+                    and all(seed_contract.get(key) == value for key, value in expected_migration_contract.items())
+                    and work_profile.get('builtInWordCount') == seed_contract.get('outputWordCount') == len(entries) == 2732
+                    and work_profile.get('intentionalEmpty') is False
+                    and samples_data == entries
+                    and fallback_data == entries
+                    and int(count_all_m.group(1)) == len(entries)
+                    and int(count_learning_m.group(1)) == len(entries)
+                    and len(entry_ids) == len(set(entry_ids)) == len(entries)
+                    and len(entry_words) == len(set(entry_words)) == len(entries)
+                    and len(flattened_source_rows) == len(set(flattened_source_rows)) == seed_contract.get('rawRowsWithNonEmptyWord')
+                    and all(seed_contract.get('firstDataRow') <= row <= seed_contract.get('lastDataRow') for row in flattened_source_rows)
+                    and duplicate_groups == seed_contract.get('duplicateWordGroups')
+                    and merged_rows == seed_contract.get('mergedDuplicateRows')
+                    and sum(not str(item.get('meaning') or '') for item in entries) == seed_contract.get('blankMeaningCount')
+                    and sum(not str(item.get('enMeaning') or '') for item in entries) == seed_contract.get('blankEnMeaningCount')
+                    and entry_shape_ok
+                    and entries[0].get('word') == '골뱅이'
+                    and entries[0].get('meaning') == '艾特'
+                    and entries[0].get('enMeaning') == '@'
+                    and entries_by_first_row.get(2, {}).get('enMeaning') == 'alias// ˈeɪliəs /'
+                    and entries_by_first_row.get(13, {}).get('word') == '어그리게이션/애그리게이션/집계'
+                    and entries_by_first_row.get(49, {}).get('meaning') == '堆栈帧/【函数被调用的时候使用的一个堆栈区域，所以堆栈帧就是堆栈中的一块区域】'
+                    and entries_by_first_row.get(29, {}).get('sourceRows') == [29, 1557, 1828]
+                    and all(entries[index].get('createdAt', 0) > entries[index + 1].get('createdAt', 0) for index in range(len(entries) - 1))
+                    and static_ids == entry_ids[:20]
                     and 'window.WORK_NOTE_ADDITIONS = []' in content
                 )
-                if not work_empty_default_ok:
-                    work_empty_error = 'samples/fallback/静态卡片/统计/契约 intentionalEmpty 或 WORK 数据集声明不完整'
+                if not work_seed_default_ok:
+                    work_seed_error = 'seed manifest/entries、samples/fallback、静态统计/前20卡、稳定ID、来源行、空值或学习状态不一致'
             except Exception as err:
-                work_empty_error = f'解析 WORK 空词库契约失败: {err}'
+                work_seed_error = f'解析 WORK 表格种子契约失败: {err}'
             self.assert_true(
-                work_empty_default_ok,
-                '[工作术语] 默认数据-空库、静态统计与 intentionalEmpty 契约一致',
-                work_empty_error,
+                work_seed_default_ok,
+                '[工作术语] 表格种子-2732 张卡、来源映射、重复合并、空值与全学习中状态精确一致',
+                work_seed_error,
             )
 
         # ---------------------------------------------------------------------
@@ -2682,6 +2816,21 @@ class VocabAppTester:
             and 'markPendingCloudChanges(changedIds, reconciliationTime' in content
         )
         self.assert_true(cached_data_upgrade, f"[{lang_name}] 数据升级-非空浏览器缓存自动补入新版内置词条且不复活已删除词", "loadData 未无条件合并内置 samples，或 loadSampleData 未尊重删除记录/按变化保存")
+
+        spreadsheet_seed_identity_guard = all(token in content for token in (
+            "const stableIdOnlySeedMigration = samples.some(item => item && item.sourceKind === 'userSpreadsheetImport');",
+            'this.words = Array.from(uniqueCachedIds.values());',
+            'if (!stableIdOnlySeedMigration) {',
+            '(!stableIdOnlySeedMigration && deletedWords.has(item.word))',
+            'const wordMatchIndex = stableIdOnlySeedMigration ? -1',
+            'const idx = idMatchIndex !== -1 ? idMatchIndex : wordMatchIndex;',
+            'const isProvenSpreadsheetSeed = !stableIdOnlySeedMigration || old.sourceKind === item.sourceKind;',
+        ))
+        self.assert_true(
+            spreadsheet_seed_identity_guard,
+            f"[{lang_name}] 数据迁移-表格种子仅按稳定 ID 追加且同词不同 ID 用户卡受保护",
+            "缺少四端镜像的 userSpreadsheetImport 稳定 ID 分支，仍可能按 word 丢弃或覆盖历史用户卡",
+        )
 
         user_edit_upgrade_guard = all(token in content for token in (
             'userEditedAt: userEditTime',
@@ -2778,13 +2927,13 @@ class VocabAppTester:
                 samples_data = json.loads(samples_m.group(1), strict=False)
                 for item in samples_data:
                     m_text = item.get('meaning', '')
-                    if '[' in m_text and ']' in m_text:
+                    if '[' in m_text and ']' in m_text and not self.is_work_spreadsheet_import(item, lang_code):
                         meaning_pure = False
                         polluted_sample_id = f"ID={item.get('id')} Word={item.get('word')} Meaning={m_text}"
                         break
             except Exception:
                 pass
-        self.assert_true(meaning_pure, f"[{lang_name}] 数据集-全量卡片 meaning 字段绝对纯净 (不混入 [...] 发音)", f"发现 meaning 中残留 [...] 发音: {polluted_sample_id}")
+        self.assert_true(meaning_pure, f"[{lang_name}] 数据集-常规 meaning 保持纯净且用户表格来源逐字保真", f"发现非表格保真来源的 meaning 中残留 [...] 发音: {polluted_sample_id}")
 
         # ---------------------------------------------------------------------
         # 测试点 44: 发音正位 (reading 字段 100% 存在且包含 [...] 方括号发音)
@@ -2812,6 +2961,8 @@ class VocabAppTester:
                         while r_text.endswith(']'):
                             r_text = r_text[:-1].rstrip()
                         r_text = f'[{r_text}]' if r_text else ''
+                    if not r_text and self.spreadsheet_import_allows_empty(item, 'reading', lang_code):
+                        continue
                     if (
                         not r_text
                         or not r_text.startswith('[')
@@ -2832,7 +2983,7 @@ class VocabAppTester:
                 reading_valid = False
                 invalid_reading_id = f"解析 {source_name} 失败: {err}"
                 break
-        self.assert_true(reading_valid, f"[{lang_name}] 数据集-全量卡片 reading 字段正位且格式规范 [...] (不含音调圈号)", f"发现 reading 缺失/缺少 [...] 括号/含圈号: {invalid_reading_id}")
+        self.assert_true(reading_valid, f"[{lang_name}] 数据集-常规 reading 格式规范且仅表格保真来源允许空值", f"发现未获来源契约豁免的 reading 缺失/缺少 [...] 括号/含圈号: {invalid_reading_id}")
 
         reading_auto_brackets = all(token in content for token in [
             'normalizeBracketedReading(value)',
@@ -3102,14 +3253,14 @@ class VocabAppTester:
                 import json
                 samples_data = json.loads(m.group(1), strict=False)
                 for item in samples_data:
-                    if not item.get(field, ''):
+                    if not item.get(field, '') and not self.spreadsheet_import_allows_empty(item, field, profile['code']):
                         secondary_meaning_complete = False
                         print(f"  ⚠️ [{language_label}] 发现缺失 {field} 的卡片: ID={item.get('id')} Word={item.get('word')}")
             except Exception as err:
                 secondary_meaning_complete = False
                 print(f"  ⚠️ [{language_label}] 解析 samples JSON 失败: {err}")
 
-        self.assert_true(secondary_meaning_complete, f"[{language_label}] 数据集-非空内置卡片全量覆盖 {field}", f"存在未包含 {field} 的内置卡片")
+        self.assert_true(secondary_meaning_complete, f"[{language_label}] 数据集-第二释义完整且表格保真来源空值例外受控", f"存在未包含 {field} 且未获来源契约豁免的内置卡片")
 
         has_expected_tts = f"utterance.lang = '{profile['tts']}';" in content
         self.assert_true(has_expected_tts, f"[{language_label}] 语音-speakWord 发音引擎语言设置为 {profile['tts']}", f"utterance.lang 未设置为 {profile['tts']}，导致发音引擎失效或读错")
@@ -3193,24 +3344,204 @@ class VocabAppTester:
             time.sleep(0.5)
 
             if lang_code == 'work':
-                work_initial_empty = driver.execute_script("""
+                work_seed_profile = self.quality_contract['languageProfiles']['standalone_work_vocab.html']
+                work_seed_count = int(work_seed_profile['builtInWordCount'])
+                work_seed_kind = work_seed_profile['seedImport']['sourceKind']
+                work_initial_seed = driver.execute_script("""
+                    const expectedCount = Number(arguments[0]);
+                    const expectedSourceKind = String(arguments[1]);
                     const app = window.app;
                     const stored = JSON.parse(localStorage.getItem(app?.STORAGE_KEY) || '[]');
                     return Boolean(app)
                       && app.constructor?.name === 'WorkVocabApp'
                       && app.RESOURCE_LANGUAGE === 'work'
                       && Array.isArray(app.words)
-                      && app.words.length === 0
+                      && app.words.length === expectedCount
+                      && app.words.every(word => word?.sourceKind === expectedSourceKind && word?.mastered === false)
                       && Array.isArray(stored)
-                      && stored.length === 0
-                      && Number(document.getElementById('count-all')?.textContent) === 0
-                      && Number(document.getElementById('count-learning')?.textContent) === 0
-                      && Boolean(document.querySelector('#wordList .empty-state'));
-                """)
+                      && stored.length === expectedCount
+                      && stored.every(word => word?.sourceKind === expectedSourceKind && word?.mastered === false)
+                      && Number(document.getElementById('count-all')?.textContent) === expectedCount
+                      && Number(document.getElementById('count-learning')?.textContent) === expectedCount
+                      && Boolean(document.querySelector('#wordList .word-card'))
+                      && !document.querySelector('#wordList .empty-state');
+                """, work_seed_count, work_seed_kind)
                 self.assert_true(
-                    work_initial_empty,
-                    '[工作术语] 浏览器空词库-首次打开保持独立 0 条并显示明确空状态',
-                    'WORK 首次打开包含内置词、复用了其他语言存储、统计不为 0 或没有空状态',
+                    work_initial_seed,
+                    '[工作术语] 浏览器表格种子-首次打开 2732 条且全部保持学习中并持久化',
+                    'WORK 首次打开未完整装载独立表格种子、学习状态/统计不一致或错误显示空状态',
+                )
+                work_seed_migration = driver.execute_script("""
+                    const app = window.app;
+                    const originalWords = JSON.parse(JSON.stringify(app.words));
+                    const originalDeleted = JSON.parse(JSON.stringify(app.getDeletedRecords()));
+                    const originalPending = JSON.parse(JSON.stringify(app.getPendingCloudChanges()));
+                    const sourceKind = String(arguments[0]);
+                    const expectedSeedCount = Number(arguments[1]);
+                    const target = originalWords.find(word => word?.sourceKind === sourceKind);
+                    const collisionTarget = originalWords.find(word => word?.sourceKind === sourceKind && word.id !== target?.id);
+                    const upgradeTarget = originalWords.find(word => word?.sourceKind === sourceKind && ![target?.id, collisionTarget?.id].includes(word.id));
+                    const protectedTarget = originalWords.find(word => word?.sourceKind === sourceKind && ![target?.id, collisionTarget?.id, upgradeTarget?.id].includes(word.id));
+                    const deletedTarget = originalWords.find(word => word?.sourceKind === sourceKind && ![target?.id, collisionTarget?.id, upgradeTarget?.id, protectedTarget?.id].includes(word.id));
+                    if (!target || !collisionTarget || !upgradeTarget || !protectedTarget || !deletedTarget) return {setup:false};
+                    const deepCopy = value => JSON.parse(JSON.stringify(value));
+                    const legacyCards = [
+                      {
+                        id:'work_legacy_same_a', word:target.word, reading:'[legacy-a]', meaning:'历史同词释义 A',
+                        enMeaning:'legacy A', partOfSpeech:'名词', tags:['legacy-a'], mastered:true, rating:4,
+                        createdAt:11, updatedAt:12, manualSimilarWordIds:['work_legacy_unrelated'],
+                        hiddenSimilarWordIds:[], autoSimilarWordIds:[], examples:[{example:'legacy A example', trans:'旧例句 A'}]
+                      },
+                      {
+                        id:'work_legacy_same_b', word:target.word, reading:'[legacy-b]', meaning:'历史同词释义 B',
+                        enMeaning:'legacy B', partOfSpeech:'短语', tags:['legacy-b'], mastered:false, rating:2,
+                        createdAt:21, updatedAt:22, manualSimilarWordIds:[], hiddenSimilarWordIds:[],
+                        autoSimilarWordIds:[], examples:[{example:'legacy B example', trans:'旧例句 B'}]
+                      },
+                      {
+                        id:'work_legacy_unrelated', word:'历史非同词卡', reading:'[历史卡]', meaning:'历史独立释义',
+                        enMeaning:'legacy unrelated', partOfSpeech:'名词', tags:['legacy-unrelated'], mastered:true, rating:5,
+                        createdAt:31, updatedAt:32, manualSimilarWordIds:['work_legacy_same_a'],
+                        hiddenSimilarWordIds:[], autoSimilarWordIds:[], examples:[{example:'legacy unrelated', trans:'旧独立例句'}]
+                      }
+                    ];
+                    const expectedLegacy = Object.fromEntries(legacyCards.map(word => [word.id, deepCopy(word)]));
+                    let result = {setup:true};
+                    try {
+                      app.words = originalWords.filter(word => String(word.id) !== String(target.id)).concat(deepCopy(legacyCards));
+                      app.saveDeletedRecords({
+                        work_deleted_same_word:{id:'work_deleted_same_word', word:target.word, deletedAt:1}
+                      });
+                      app.savePendingCloudChanges({});
+                      SafeStorage.setItem(app.STORAGE_KEY, JSON.stringify(app.words));
+                      app.refreshWordFingerprints();
+                      app.loadSampleData(false);
+
+                      const pendingAfterMerge = app.getPendingCloudChanges();
+                      const deletedAfterMerge = app.getDeletedRecords();
+                      const storedAfterMerge = JSON.parse(SafeStorage.getItem(app.STORAGE_KEY) || '[]');
+                      const legacyUnchanged = legacyCards.every(expected => {
+                        const actual = app.words.find(word => String(word.id) === expected.id);
+                        return JSON.stringify(actual) === JSON.stringify(expectedLegacy[expected.id]);
+                      });
+                      const storedLegacyUnchanged = legacyCards.every(expected => {
+                        const actual = storedAfterMerge.find(word => String(word.id) === expected.id);
+                        return JSON.stringify(actual) === JSON.stringify(expectedLegacy[expected.id]);
+                      });
+                      const sameWordIds = app.words.filter(word => word.word === target.word).map(word => String(word.id)).sort();
+                      const firstPassCount = app.words.length;
+                      const firstPassSnapshot = JSON.stringify(app.words);
+                      app.loadSampleData(false);
+                      const secondPassCount = app.words.length;
+                      const secondPassSnapshot = JSON.stringify(app.words);
+
+                      const collisionLegacy = {
+                        id:collisionTarget.id, word:'历史稳定 ID 冲突卡', reading:'[collision]', meaning:'不得覆盖的历史冲突释义',
+                        enMeaning:'legacy collision', partOfSpeech:'名词', tags:['collision'], mastered:true, rating:5,
+                        createdAt:41, updatedAt:42, manualSimilarWordIds:[], hiddenSimilarWordIds:[], autoSimilarWordIds:[],
+                        examples:[{example:'collision example', trans:'冲突旧例句'}]
+                      };
+                      app.words = app.words.filter(word => String(word.id) !== String(collisionTarget.id)).concat(deepCopy(collisionLegacy));
+                      app.savePendingCloudChanges({});
+                      SafeStorage.setItem(app.STORAGE_KEY, JSON.stringify(app.words));
+                      app.refreshWordFingerprints();
+                      const collisionCountBefore = app.words.length;
+                      app.loadSampleData(false);
+                      const collisionActual = app.words.find(word => String(word.id) === String(collisionTarget.id));
+                      const collisionPending = app.getPendingCloudChanges();
+                      const collisionCountAfter = app.words.length;
+
+                      app.words = originalWords.filter(word => String(word.id) !== String(deletedTarget.id)).map(deepCopy);
+                      app.saveDeletedRecords({
+                        [deletedTarget.id]:{id:deletedTarget.id, word:deletedTarget.word, deletedAt:71}
+                      });
+                      app.savePendingCloudChanges({});
+                      SafeStorage.setItem(app.STORAGE_KEY, JSON.stringify(app.words));
+                      app.refreshWordFingerprints();
+                      app.loadSampleData(false);
+                      const deletedSeedStayedAbsent = app.words.length === expectedSeedCount - 1
+                        && !app.words.some(word => String(word.id) === String(deletedTarget.id))
+                        && !app.getPendingCloudChanges()[String(deletedTarget.id)];
+
+                      const staleSeed = {...deepCopy(upgradeTarget), meaning:'待升级旧种子', contentRevision:0, updatedAt:51};
+                      const protectedSeed = {
+                        ...deepCopy(protectedTarget), meaning:'用户保护的种子释义', contentRevision:0,
+                        userEditedAt:61, updatedAt:61
+                      };
+                      app.words = originalWords.map(word => {
+                        if (String(word.id) === String(upgradeTarget.id)) return staleSeed;
+                        if (String(word.id) === String(protectedTarget.id)) return protectedSeed;
+                        return deepCopy(word);
+                      });
+                      app.saveDeletedRecords({});
+                      app.savePendingCloudChanges({});
+                      app.markPendingCloudChanges([protectedTarget.id], 61, 'user');
+                      SafeStorage.setItem(app.STORAGE_KEY, JSON.stringify(app.words));
+                      app.refreshWordFingerprints();
+                      app.loadSampleData(false);
+                      const upgradedSeed = app.words.find(word => String(word.id) === String(upgradeTarget.id));
+                      const stillProtectedSeed = app.words.find(word => String(word.id) === String(protectedTarget.id));
+                      const revisionPending = app.getPendingCloudChanges();
+
+                      result = {
+                        ...result,
+                        firstPassCount,
+                        expectedCount:expectedSeedCount + legacyCards.length,
+                        allLegacyUnchanged:legacyUnchanged,
+                        storedLegacyUnchanged,
+                        sameWordIds,
+                        targetSeedPresent:app.words.some(word => String(word.id) === String(target.id)),
+                        noLegacyTombstones:legacyCards.every(word => !deletedAfterMerge[word.id]),
+                        noLegacyPending:legacyCards.every(word => !pendingAfterMerge[word.id]),
+                        targetQueuedAsSystem:app.getPendingCloudMeta(pendingAfterMerge[String(target.id)]).source === 'system',
+                        wordTombstoneDidNotBlockSeed:deletedAfterMerge.work_deleted_same_word?.word === target.word,
+                        idempotent:firstPassCount === secondPassCount && firstPassSnapshot === secondPassSnapshot,
+                        collisionCountStable:collisionCountBefore === collisionCountAfter,
+                        collisionProtected:collisionCountBefore === firstPassCount
+                          && JSON.stringify(collisionActual) === JSON.stringify(collisionLegacy)
+                          && !collisionPending[String(collisionTarget.id)],
+                        deletedSeedStayedAbsent,
+                        staleSeedUpgraded:upgradedSeed?.meaning === upgradeTarget.meaning
+                          && Number(upgradedSeed?.contentRevision || 0) === Number(upgradeTarget.contentRevision || 0)
+                          && app.getPendingCloudMeta(revisionPending[String(upgradeTarget.id)]).source === 'system',
+                        editedSeedProtected:stillProtectedSeed?.meaning === protectedSeed.meaning
+                          && stillProtectedSeed?.userEditedAt === protectedSeed.userEditedAt
+                          && app.getPendingCloudMeta(revisionPending[String(protectedTarget.id)]).source === 'user'
+                      };
+                    } finally {
+                      app.words = originalWords;
+                      app.saveDeletedRecords(originalDeleted);
+                      app.savePendingCloudChanges(originalPending);
+                      SafeStorage.setItem(app.STORAGE_KEY, JSON.stringify(originalWords));
+                      app.refreshWordFingerprints();
+                      app.renderWordList();
+                      app.updateStats();
+                    }
+                    return result;
+                """, work_seed_kind, work_seed_count)
+                expected_same_word_ids = sorted(['work_legacy_same_a', 'work_legacy_same_b', 'work_benkyou_0001'])
+                self.assert_true(
+                    bool(
+                        work_seed_migration
+                        and work_seed_migration.get('setup')
+                        and work_seed_migration.get('firstPassCount') == work_seed_migration.get('expectedCount') == work_seed_count + 3
+                        and work_seed_migration.get('allLegacyUnchanged')
+                        and work_seed_migration.get('storedLegacyUnchanged')
+                        and work_seed_migration.get('sameWordIds') == expected_same_word_ids
+                        and work_seed_migration.get('targetSeedPresent')
+                        and work_seed_migration.get('noLegacyTombstones')
+                        and work_seed_migration.get('noLegacyPending')
+                        and work_seed_migration.get('targetQueuedAsSystem')
+                        and work_seed_migration.get('wordTombstoneDidNotBlockSeed')
+                        and work_seed_migration.get('idempotent')
+                        and work_seed_migration.get('collisionCountStable')
+                        and work_seed_migration.get('collisionProtected')
+                        and work_seed_migration.get('deletedSeedStayedAbsent')
+                        and work_seed_migration.get('staleSeedUpgraded')
+                        and work_seed_migration.get('editedSeedProtected')
+                    ),
+                    '[工作术语] 浏览器种子迁移-同词旧卡、无元数据旧卡、ID 冲突、墓碑、幂等与修订保护',
+                    f'WORK 表格种子迁移仍可能覆盖/丢弃历史用户卡或破坏稳定 ID：{work_seed_migration}',
                 )
                 driver.execute_script("""
                     const app = window.app;
