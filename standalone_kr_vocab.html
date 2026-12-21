@@ -22174,6 +22174,7 @@ class KrVocabApp {
     this.subFilter = 'all';
     this.searchQuery = '';
     this.searchMainFilterBeforeSearch = null;
+    this.searchPageBeforeSearch = null;
     this.selectedPartOfSpeech = new Set();
     this.selectedTags = new Set();
     this.currentPage = 1;
@@ -24351,14 +24352,25 @@ class KrVocabApp {
   onSearchInput(val) {
     const nextSearchQuery = (val || '').trim().toLowerCase();
     const hadSearchQuery = Boolean(this.searchQuery);
+    const startsSearch = !hadSearchQuery && Boolean(nextSearchQuery);
     this.searchQuery = nextSearchQuery;
-    if (!hadSearchQuery && this.searchQuery) {
+    let nextPage = this.currentPage;
+    if (startsSearch) {
       this.searchMainFilterBeforeSearch = this.currentFilter;
+      this.searchPageBeforeSearch = this.currentPage;
       this.activateAllMainFilterForSearch();
-    } else if (!this.searchQuery && this.searchMainFilterBeforeSearch !== null) {
-      this.restoreMainFilterAfterSearch();
+      nextPage = 1;
+    } else if (hadSearchQuery && !this.searchQuery) {
+      const restorePage = Number.isInteger(this.searchPageBeforeSearch) && this.searchPageBeforeSearch > 0
+        ? this.searchPageBeforeSearch
+        : 1;
+      if (this.searchMainFilterBeforeSearch !== null) this.restoreMainFilterAfterSearch();
+      this.searchPageBeforeSearch = null;
+      nextPage = restorePage;
+    } else if (this.searchQuery) {
+      nextPage = 1;
     }
-    this.currentPage = 1;
+    this.currentPage = nextPage;
     const searchClearBtn = document.getElementById('searchClearBtn');
     if (searchClearBtn) {
       searchClearBtn.style.display = this.searchQuery ? 'flex' : 'none';
@@ -27712,7 +27724,10 @@ class KrVocabApp {
       const target = document.querySelector(`.pill-btn[data-filter="${filterType}"]`);
       if (target) target.classList.add('active');
     }
-    if (this.searchQuery) this.searchMainFilterBeforeSearch = filterType;
+    if (this.searchQuery) {
+      this.searchMainFilterBeforeSearch = filterType;
+      this.searchPageBeforeSearch = 1;
+    }
     this.currentFilter = filterType;
     this.currentPage = 1;
     this.renderWordList();

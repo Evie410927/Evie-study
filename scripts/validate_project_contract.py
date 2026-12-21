@@ -451,16 +451,33 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         or search_contract.get("continuedTypingBehavior") != "preserve-search-origin"
         or search_contract.get("manualMainFilterDuringSearch") != "becomes-restore-target-and-remains-active"
         or search_contract.get("clearQueryBehavior") != "restore-search-origin-or-last-manual-main-filter"
+        or search_contract.get("searchOriginPageCapture") != "empty-to-non-empty-transition-only"
+        or search_contract.get("searchResultStartPage") != 1
+        or search_contract.get("continuedTypingPageBehavior")
+        != "reset-search-results-to-first-without-overwriting-origin-page"
+        or search_contract.get("searchResultPagination") != "does-not-overwrite-origin-page"
+        or search_contract.get("clearQueryPageBehavior")
+        != "restore-search-origin-page-clamped-to-valid-range"
+        or search_contract.get("manualMainFilterDuringSearchPageBehavior") != "replace-restore-page-with-1"
     ):
-        fail(errors, "质量契约：搜索必须首次切换全部、持续输入保留来源，并在清空时恢复来源或最后手动状态")
+        fail(errors, "质量契约：搜索必须首次切换全部并保存来源页，持续输入保留来源，清空时恢复有效来源页")
     required_search_all_tokens = (
         "this.searchMainFilterBeforeSearch = null;",
+        "this.searchPageBeforeSearch = null;",
         "const hadSearchQuery = Boolean(this.searchQuery);",
-        "if (!hadSearchQuery && this.searchQuery) {",
+        "const startsSearch = !hadSearchQuery && Boolean(nextSearchQuery);",
+        "if (startsSearch) {",
         "this.searchMainFilterBeforeSearch = this.currentFilter;",
+        "this.searchPageBeforeSearch = this.currentPage;",
         "this.activateAllMainFilterForSearch();",
-        "else if (!this.searchQuery && this.searchMainFilterBeforeSearch !== null) {",
+        "nextPage = 1;",
+        "else if (hadSearchQuery && !this.searchQuery) {",
+        "const restorePage = Number.isInteger(this.searchPageBeforeSearch) && this.searchPageBeforeSearch > 0",
         "this.restoreMainFilterAfterSearch();",
+        "this.searchPageBeforeSearch = null;",
+        "nextPage = restorePage;",
+        "else if (this.searchQuery) {",
+        "this.currentPage = nextPage;",
         "activateAllMainFilterForSearch() {",
         "this.currentFilter = 'all';",
         "const filterPills = document.getElementById('filterPills');",
@@ -470,12 +487,12 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "restoreMainFilterAfterSearch() {",
         "const validFilters = ['all', 'learning', 'mastered'];",
         "this.searchMainFilterBeforeSearch = null;",
-        "if (this.searchQuery) this.searchMainFilterBeforeSearch = filterType;",
+        "this.searchPageBeforeSearch = 1;",
         "this.onSearchInput('');",
     )
     for token in required_search_all_tokens:
         if token not in content:
-            fail(errors, f"{relative_path}: 搜索默认全部与清空恢复契约缺少 {token}")
+            fail(errors, f"{relative_path}: 搜索默认全部与清空恢复来源页契约缺少 {token}")
 
     required_word_fields_contract = contract["uiContracts"]["requiredWordFields"]
     default_required_word_fields = ["inputWord", "inputMeaning", "inputPartOfSpeech"]

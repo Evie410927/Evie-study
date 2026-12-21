@@ -680,12 +680,21 @@ class VocabAppTester:
 
         search_defaults_to_all_and_restores = all(token in content for token in (
             "this.searchMainFilterBeforeSearch = null;",
+            "this.searchPageBeforeSearch = null;",
             "const hadSearchQuery = Boolean(this.searchQuery);",
-            "if (!hadSearchQuery && this.searchQuery) {",
+            "const startsSearch = !hadSearchQuery && Boolean(nextSearchQuery);",
+            "if (startsSearch) {",
             "this.searchMainFilterBeforeSearch = this.currentFilter;",
+            "this.searchPageBeforeSearch = this.currentPage;",
             "this.activateAllMainFilterForSearch();",
-            "else if (!this.searchQuery && this.searchMainFilterBeforeSearch !== null) {",
+            "nextPage = 1;",
+            "else if (hadSearchQuery && !this.searchQuery) {",
+            "const restorePage = Number.isInteger(this.searchPageBeforeSearch) && this.searchPageBeforeSearch > 0",
             "this.restoreMainFilterAfterSearch();",
+            "this.searchPageBeforeSearch = null;",
+            "nextPage = restorePage;",
+            "else if (this.searchQuery) {",
+            "this.currentPage = nextPage;",
             "activateAllMainFilterForSearch() {",
             "this.currentFilter = 'all';",
             "const filterPills = document.getElementById('filterPills');",
@@ -694,13 +703,13 @@ class VocabAppTester:
             "if (allFilterButton) allFilterButton.classList.add('active');",
             "restoreMainFilterAfterSearch() {",
             "const validFilters = ['all', 'learning', 'mastered'];",
-            "if (this.searchQuery) this.searchMainFilterBeforeSearch = filterType;",
+            "this.searchPageBeforeSearch = 1;",
             "this.onSearchInput('');",
         ))
         self.assert_true(
             search_defaults_to_all_and_restores,
-            f"[{lang_name}] 搜索-首次输入切换全部且清空恢复来源或最后手动状态",
-            "搜索没有保存来源状态、首次切换全部、清空恢复，或手动 Label 优先逻辑不完整",
+            f"[{lang_name}] 搜索-首次输入切换全部且清空恢复来源状态与原页码",
+            "搜索没有保存来源状态/页码、首次切换全部、清空恢复，或手动 Label 优先逻辑不完整",
         )
 
         precise_search_scope = ('matchWord' in content and 'matchMeaning' in content) and not ('matchExample' in content or 'matchExampleTrans' in content or 'matchExamplesArray' in content)
@@ -3881,6 +3890,7 @@ class VocabAppTester:
                   subFilter: app.subFilter,
                   searchQuery: app.searchQuery,
                   searchMainFilterBeforeSearch: app.searchMainFilterBeforeSearch,
+                  searchPageBeforeSearch: app.searchPageBeforeSearch,
                   selectedPartOfSpeech: new Set(app.selectedPartOfSpeech || []),
                   selectedTags: new Set(app.selectedTags || []),
                   currentPage: app.currentPage,
@@ -3896,6 +3906,7 @@ class VocabAppTester:
                   app.selectedTags = new Set(['保留Tag']);
                   app.searchQuery = '';
                   app.searchMainFilterBeforeSearch = null;
+                  app.searchPageBeforeSearch = null;
                   app.setMainFilter('learning');
                   app.currentPage = 4;
                   if (searchInput) searchInput.value = '跨状态搜索词';
@@ -3904,6 +3915,7 @@ class VocabAppTester:
                   const switchedToAll = app.currentFilter === 'all'
                     && activeMainFilter() === 'all'
                     && app.searchMainFilterBeforeSearch === 'learning'
+                    && app.searchPageBeforeSearch === 4
                     && app.currentPage === 1;
                   const searchesBothStatuses = visibleIds.includes('search_all_learning')
                     && visibleIds.includes('search_all_mastered')
@@ -3914,6 +3926,7 @@ class VocabAppTester:
                   const continuedTypingKeepsOrigin = app.currentFilter === 'all'
                     && activeMainFilter() === 'all'
                     && app.searchMainFilterBeforeSearch === 'learning'
+                    && app.searchPageBeforeSearch === 4
                     && app.currentPage === 1;
                   const secondaryFiltersPreserved = app.subFilter === 'all'
                     && app.selectedPartOfSpeech.has('名词')
@@ -3924,6 +3937,7 @@ class VocabAppTester:
                   const clearRestoresLearning = app.currentFilter === 'learning'
                     && activeMainFilter() === 'learning'
                     && app.searchMainFilterBeforeSearch === null
+                    && app.searchPageBeforeSearch === null
                     && app.searchQuery === ''
                     && searchInput?.value === ''
                     && app.currentPage === 1;
@@ -3934,12 +3948,14 @@ class VocabAppTester:
                   app.onSearchInput('跨状态搜索词');
                   const masteredSearchStartsWithAll = app.currentFilter === 'all'
                     && activeMainFilter() === 'all'
-                    && app.searchMainFilterBeforeSearch === 'mastered';
+                    && app.searchMainFilterBeforeSearch === 'mastered'
+                    && app.searchPageBeforeSearch === 5;
                   if (searchInput) searchInput.value = '';
                   app.onSearchInput('');
                   const deletingInputRestoresMastered = app.currentFilter === 'mastered'
                     && activeMainFilter() === 'mastered'
                     && app.searchMainFilterBeforeSearch === null
+                    && app.searchPageBeforeSearch === null
                     && app.currentPage === 1;
 
                   app.setMainFilter('all');
@@ -3948,7 +3964,8 @@ class VocabAppTester:
                   app.clearSearch();
                   const allOriginRemainsAll = app.currentFilter === 'all'
                     && activeMainFilter() === 'all'
-                    && app.searchMainFilterBeforeSearch === null;
+                    && app.searchMainFilterBeforeSearch === null
+                    && app.searchPageBeforeSearch === null;
 
                   app.setMainFilter('learning');
                   if (searchInput) searchInput.value = '跨状态搜索词';
@@ -3957,11 +3974,14 @@ class VocabAppTester:
                   app.onSearchInput('跨状态搜索词');
                   const manualFilterSurvivesContinuedTyping = app.currentFilter === 'mastered'
                     && activeMainFilter() === 'mastered'
-                    && app.searchMainFilterBeforeSearch === 'mastered';
+                    && app.searchMainFilterBeforeSearch === 'mastered'
+                    && app.searchPageBeforeSearch === 1;
                   app.clearSearch();
                   const manualFilterBecomesRestoreTarget = app.currentFilter === 'mastered'
                     && activeMainFilter() === 'mastered'
-                    && app.searchMainFilterBeforeSearch === null;
+                    && app.searchMainFilterBeforeSearch === null
+                    && app.searchPageBeforeSearch === null
+                    && app.currentPage === 1;
                   return {
                     switchedToAll,
                     searchesBothStatuses,
@@ -3981,10 +4001,12 @@ class VocabAppTester:
                   app.selectedTags = originalState.selectedTags;
                   app.searchQuery = '';
                   app.searchMainFilterBeforeSearch = null;
+                  app.searchPageBeforeSearch = null;
                   if (searchInput) searchInput.value = originalState.inputValue;
                   app.setMainFilter(originalState.currentFilter);
                   app.searchQuery = originalState.searchQuery;
                   app.searchMainFilterBeforeSearch = originalState.searchMainFilterBeforeSearch;
+                  app.searchPageBeforeSearch = originalState.searchPageBeforeSearch;
                   app.currentPage = originalState.currentPage;
                   app.renderWordList();
                 }
@@ -3993,6 +4015,173 @@ class VocabAppTester:
                 bool(search_all_status_result and all(search_all_status_result.values())),
                 f"[{lang_name}] 浏览器搜索-首次覆盖全部、清空恢复来源且手动 Label 优先",
                 f"搜索首次切换、来源恢复、持续输入、次级筛选或手动 Label 优先逻辑异常：{search_all_status_result}",
+            )
+
+            search_page_restore_result = driver.execute_script("""
+                const app = window.app;
+                const searchInput = document.getElementById('searchInput');
+                const pageSizeSelect = document.getElementById('pageSizeSelect');
+                const activeMainFilter = () => document.querySelector('#filterPills .pill-btn.active')?.dataset.filter || '';
+                const visibleIds = () => Array.from(document.querySelectorAll('#wordList .word-card')).map(card => card.dataset.id);
+                const originalState = {
+                  words: app.words,
+                  currentFilter: app.currentFilter,
+                  subFilter: app.subFilter,
+                  searchQuery: app.searchQuery,
+                  searchMainFilterBeforeSearch: app.searchMainFilterBeforeSearch,
+                  searchPageBeforeSearch: app.searchPageBeforeSearch,
+                  selectedPartOfSpeech: new Set(app.selectedPartOfSpeech || []),
+                  selectedTags: new Set(app.selectedTags || []),
+                  currentPage: app.currentPage,
+                  pageSize: app.pageSize,
+                  ratingSort: app.ratingSort,
+                  inputValue: searchInput?.value || '',
+                  pageSizeValue: pageSizeSelect?.value || '',
+                };
+                const makeWord = (id, word, mastered, createdAt) => ({
+                  id,
+                  word,
+                  reading: '',
+                  meaning: `页码测试释义 ${id}`,
+                  partOfSpeech: '名词',
+                  tags: [],
+                  mastered,
+                  rating: 0,
+                  createdAt,
+                  updatedAt: createdAt,
+                  examples: [],
+                });
+                const learningWords = Array.from({length: 180}, (_, index) =>
+                  makeWord(`search_page_learning_${index + 1}`, `分页来源词${index + 1}`, false, index + 1));
+                const searchHits = Array.from({length: 12}, (_, index) =>
+                  makeWord(`search_page_hit_${index + 1}`, `页码搜索命中${index + 1}`, false, 1000 + index));
+                const masteredWords = Array.from({length: 20}, (_, index) =>
+                  makeWord(`search_page_mastered_${index + 1}`, `已掌握分页词${index + 1}`, true, 2000 + index));
+                const fullWords = [...learningWords, ...searchHits, ...masteredWords];
+                try {
+                  app.words = fullWords;
+                  app.pageSize = 10;
+                  app.ratingSort = 'createdAsc';
+                  app.subFilter = 'all';
+                  app.selectedPartOfSpeech = new Set();
+                  app.selectedTags = new Set();
+                  app.searchQuery = '';
+                  app.searchMainFilterBeforeSearch = null;
+                  app.searchPageBeforeSearch = null;
+                  if (searchInput) searchInput.value = '';
+                  if (pageSizeSelect) pageSizeSelect.value = '10';
+                  app.setMainFilter('learning');
+                  app.currentPage = 18;
+                  app.renderWordList();
+                  const originPageRendered = app.currentPage === 18
+                    && visibleIds().includes('search_page_learning_171');
+
+                  if (searchInput) searchInput.value = '页码搜索命中';
+                  app.onSearchInput('页码搜索命中');
+                  const searchStartsAtFirstAndCapturesOrigin = app.currentFilter === 'all'
+                    && activeMainFilter() === 'all'
+                    && app.currentPage === 1
+                    && app.searchPageBeforeSearch === 18
+                    && app.searchMainFilterBeforeSearch === 'learning'
+                    && visibleIds().includes('search_page_hit_1');
+
+                  app.onPageJumpChange('2');
+                  const searchResultPaginationKeepsOrigin = app.currentPage === 2
+                    && app.searchPageBeforeSearch === 18
+                    && visibleIds().includes('search_page_hit_11');
+
+                  app.clearSearch();
+                  const clearRestoresOriginPage = app.currentFilter === 'learning'
+                    && activeMainFilter() === 'learning'
+                    && app.currentPage === 18
+                    && app.searchMainFilterBeforeSearch === null
+                    && app.searchPageBeforeSearch === null
+                    && visibleIds().includes('search_page_learning_171');
+
+                  app.onSearchInput('');
+                  const duplicateBlankKeepsRestoredPage = app.currentPage === 18
+                    && app.searchPageBeforeSearch === null
+                    && visibleIds().includes('search_page_learning_171');
+
+                  app.currentPage = 17;
+                  app.renderWordList();
+                  if (searchInput) searchInput.value = '页码搜索命中';
+                  app.onSearchInput('页码搜索命中');
+                  if (searchInput) searchInput.value = '';
+                  app.onSearchInput('');
+                  const typingDeletionRestoresOriginPage = app.currentPage === 17
+                    && app.searchPageBeforeSearch === null
+                    && visibleIds().includes('search_page_learning_161');
+
+                  app.currentPage = 18;
+                  app.renderWordList();
+                  if (searchInput) searchInput.value = '页码搜索命中';
+                  app.onSearchInput('页码搜索命中');
+                  app.words = learningWords.slice(0, 50);
+                  if (searchInput) searchInput.value = '';
+                  app.onSearchInput('');
+                  const missingOriginPageClamped = app.currentPage === 5
+                    && app.searchPageBeforeSearch === null
+                    && visibleIds().includes('search_page_learning_41');
+
+                  app.words = fullWords;
+                  app.searchQuery = '';
+                  app.searchMainFilterBeforeSearch = null;
+                  app.searchPageBeforeSearch = null;
+                  app.setMainFilter('learning');
+                  app.currentPage = 18;
+                  app.renderWordList();
+                  if (searchInput) searchInput.value = '页码搜索命中';
+                  app.onSearchInput('页码搜索命中');
+                  app.setMainFilter('mastered');
+                  app.onSearchInput('页码搜索命中');
+                  const manualFilterSetsFirstAsRestorePage = app.currentFilter === 'mastered'
+                    && activeMainFilter() === 'mastered'
+                    && app.currentPage === 1
+                    && app.searchMainFilterBeforeSearch === 'mastered'
+                    && app.searchPageBeforeSearch === 1;
+                  app.clearSearch();
+                  const manualFilterRestoresFirstPage = app.currentFilter === 'mastered'
+                    && activeMainFilter() === 'mastered'
+                    && app.currentPage === 1
+                    && app.searchMainFilterBeforeSearch === null
+                    && app.searchPageBeforeSearch === null;
+
+                  return {
+                    originPageRendered,
+                    searchStartsAtFirstAndCapturesOrigin,
+                    searchResultPaginationKeepsOrigin,
+                    clearRestoresOriginPage,
+                    duplicateBlankKeepsRestoredPage,
+                    typingDeletionRestoresOriginPage,
+                    missingOriginPageClamped,
+                    manualFilterSetsFirstAsRestorePage,
+                    manualFilterRestoresFirstPage,
+                  };
+                } finally {
+                  app.words = originalState.words;
+                  app.pageSize = originalState.pageSize;
+                  app.ratingSort = originalState.ratingSort;
+                  app.subFilter = originalState.subFilter;
+                  app.selectedPartOfSpeech = originalState.selectedPartOfSpeech;
+                  app.selectedTags = originalState.selectedTags;
+                  app.searchQuery = '';
+                  app.searchMainFilterBeforeSearch = null;
+                  app.searchPageBeforeSearch = null;
+                  if (searchInput) searchInput.value = originalState.inputValue;
+                  if (pageSizeSelect) pageSizeSelect.value = originalState.pageSizeValue;
+                  app.setMainFilter(originalState.currentFilter);
+                  app.searchQuery = originalState.searchQuery;
+                  app.searchMainFilterBeforeSearch = originalState.searchMainFilterBeforeSearch;
+                  app.searchPageBeforeSearch = originalState.searchPageBeforeSearch;
+                  app.currentPage = originalState.currentPage;
+                  app.renderWordList();
+                }
+            """)
+            self.assert_true(
+                bool(search_page_restore_result and all(search_page_restore_result.values())),
+                f"[{lang_name}] 浏览器搜索-第18页搜索后清空恢复原页并安全裁剪",
+                f"搜索页码快照、结果翻页隔离、清空恢复、重复空输入、有效页裁剪或手动状态上下文异常：{search_page_restore_result}",
             )
 
             excel_export_result = driver.execute_async_script("""

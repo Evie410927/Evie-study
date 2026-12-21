@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contractVersion": "2026-12-18.4",
+  "contractVersion": "2026-12-21.1",
   "authority": {
     "qualityContract": "config/quality-contract.json",
     "architecture": "docs/architecture.md",
@@ -493,7 +493,12 @@
       "continuedTypingBehavior": "preserve-search-origin",
       "manualMainFilterDuringSearch": "becomes-restore-target-and-remains-active",
       "clearQueryBehavior": "restore-search-origin-or-last-manual-main-filter",
-      "resetPage": 1,
+      "searchOriginPageCapture": "empty-to-non-empty-transition-only",
+      "searchResultStartPage": 1,
+      "continuedTypingPageBehavior": "reset-search-results-to-first-without-overwriting-origin-page",
+      "searchResultPagination": "does-not-overwrite-origin-page",
+      "clearQueryPageBehavior": "restore-search-origin-page-clamped-to-valid-range",
+      "manualMainFilterDuringSearchPageBehavior": "replace-restore-page-with-1",
       "mirroredAcrossLanguages": true
     },
     "wordEditorPartOfSpeechDropdown": {
