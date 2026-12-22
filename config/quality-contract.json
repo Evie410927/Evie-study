@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contractVersion": "2026-12-21.1",
+  "contractVersion": "2026-12-22.1",
   "authority": {
     "qualityContract": "config/quality-contract.json",
     "architecture": "docs/architecture.md",
@@ -454,7 +454,12 @@
       "textClipboardApi": "navigator.clipboard.readText-on-user-gesture",
       "textClipboardFallback": "focus-page-textarea-for-ctrl-v-or-mobile-long-press",
       "textPairFormat": "plain-two-effective-lines-or-markdown-table-two-content-cells-or-one-content-cell-with-single-right-arrow-in-either-source-chinese-order",
-      "textMarkupNormalization": ["blank-lines", "markdown-hard-break-backslash", "html-whitespace-entities", "markdown-table-boundaries-and-separators", "standalone-backslash", "standalone-arrow"],
+      "textMarkupNormalization": ["blank-lines", "markdown-hard-break-backslash", "html-whitespace-entities", "markdown-table-boundaries-and-separators", "standalone-backslash", "standalone-arrow", "known-leading-list-marker-followed-by-whitespace", "whole-line-balanced-markdown-strong-emphasis"],
+      "textLeadingListMarkers": ["-", "+", "*", "•", "◦", "▪", "▫", "‣", "⁃"],
+      "textLeadingListMarkerPolicy": "strip-at-most-one-trimmed-line-start-marker-only-when-followed-by-whitespace",
+      "textWholeLineStrongEmphasisWrappers": ["**"],
+      "textWholeLineStrongEmphasisPolicy": "unwrap-only-balanced-matching-wrapper-covering-the-entire-non-empty-line",
+      "textDecorationSafety": "preserve-negative-values-no-space-prefixed-forms-double-underscore-identifiers-quotes-parentheses-inline-or-unbalanced-markup-and-unknown-symbols",
       "textMarkupExtraction": "preserve-validated-data-row-even-before-table-separator-ignore-only-unsafe-adjacent-header-and-reject-ambiguous-content-columns",
       "textPairOrientation": "accept-exactly-one-script-valid-orientation-per-pair-and-normalize-to-source-plus-chinese",
       "textPairValidation": "reject-the-entire-paste-before-draft-mutation-when-effective-plain-lines-are-unpaired-or-any-plain-or-markdown-pair-has-zero-or-multiple-script-valid-orientations",

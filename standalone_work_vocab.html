@@ -9080,9 +9080,26 @@ class WorkVocabApp {
       .replace(/\u00a0/g, ' ');
   }
 
+  stripExampleTextPasteDecorations(value) {
+    let line = String(value || '');
+    const listPrefixPattern = /^(?:[-+*•◦▪▫‣⁃])\s+(.+)$/u;
+    const listPrefixMatch = line.match(listPrefixPattern);
+    if (listPrefixMatch) {
+      const candidate = listPrefixMatch[1].trim();
+      if (candidate && !listPrefixPattern.test(candidate)) line = candidate;
+    }
+    const strongWrapper = '**';
+    if (line.startsWith(strongWrapper) && line.endsWith(strongWrapper) && line.length > strongWrapper.length * 2) {
+      const inner = line.slice(strongWrapper.length, -strongWrapper.length).trim();
+      if (inner && !inner.includes(strongWrapper)) line = inner;
+    }
+    return line;
+  }
+
   normalizeExampleTextPasteLine(value) {
     const decoded = this.decodeExampleTextPasteWhitespace(value);
-    return this.normalizeExampleOcrLine(decoded.replace(/\\\s*$/, ''));
+    const normalized = this.normalizeExampleOcrLine(decoded.replace(/\\\s*$/, ''));
+    return this.stripExampleTextPasteDecorations(normalized);
   }
 
   splitExampleTextPasteTableCells(rawLine) {

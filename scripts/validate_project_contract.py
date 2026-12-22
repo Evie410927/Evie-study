@@ -870,8 +870,20 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "markdown-table-boundaries-and-separators",
         "standalone-backslash",
         "standalone-arrow",
+        "known-leading-list-marker-followed-by-whitespace",
+        "whole-line-balanced-markdown-strong-emphasis",
     ]:
         fail(errors, "例句纯文本 Markdown 归一化必须只清理契约允许的结构噪声")
+    if ocr_contract.get("textLeadingListMarkers") != ["-", "+", "*", "•", "◦", "▪", "▫", "‣", "⁃"]:
+        fail(errors, "例句纯文本只允许清理约定的 Markdown/Unicode 行首列表标记")
+    if ocr_contract.get("textLeadingListMarkerPolicy") != "strip-at-most-one-trimmed-line-start-marker-only-when-followed-by-whitespace":
+        fail(errors, "例句纯文本列表标记必须只在行首且后跟空白时最多剥离一个")
+    if ocr_contract.get("textWholeLineStrongEmphasisWrappers") != ["**"]:
+        fail(errors, "例句纯文本只允许解包完整整行的双星号 Markdown 强强调，不得改写双下划线标识符")
+    if ocr_contract.get("textWholeLineStrongEmphasisPolicy") != "unwrap-only-balanced-matching-wrapper-covering-the-entire-non-empty-line":
+        fail(errors, "例句纯文本强强调解包必须要求首尾平衡、覆盖整行且内部非空")
+    if ocr_contract.get("textDecorationSafety") != "preserve-negative-values-no-space-prefixed-forms-double-underscore-identifiers-quotes-parentheses-inline-or-unbalanced-markup-and-unknown-symbols":
+        fail(errors, "例句纯文本必须保留负值、无空格前缀、双下划线标识符、正常标点和未知符号")
     if ocr_contract.get("textMarkupExtraction") != "preserve-validated-data-row-even-before-table-separator-ignore-only-unsafe-adjacent-header-and-reject-ambiguous-content-columns":
         fail(errors, "例句纯文本表格提取必须保留可验证的数据首行并拒绝不明确内容列")
     if ocr_contract.get("textPairOrientation") != "accept-exactly-one-script-valid-orientation-per-pair-and-normalize-to-source-plus-chinese":
@@ -900,7 +912,13 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "await navigator.clipboard.readText()",
         "parseExampleTextPairs(rawText)",
         "decodeExampleTextPasteWhitespace(value)",
+        "stripExampleTextPasteDecorations(value)",
+        r"const listPrefixPattern = /^(?:[-+*•◦▪▫‣⁃])\s+(.+)$/u;",
+        "const strongWrapper = '**';",
+        "if (candidate && !listPrefixPattern.test(candidate)) line = candidate;",
+        "if (inner && !inner.includes(strongWrapper)) line = inner;",
         "normalizeExampleTextPasteLine(value)",
+        "return this.stripExampleTextPasteDecorations(normalized);",
         "splitExampleTextPasteTableCells(rawLine)",
         "isExampleTextPasteTableSeparator(rawLine)",
         "isExampleTextPasteStructuralNoise(value)",

@@ -1069,7 +1069,13 @@ class VocabAppTester:
             'await navigator.clipboard.readText()',
             'parseExampleTextPairs(rawText) {',
             'decodeExampleTextPasteWhitespace(value) {',
+            'stripExampleTextPasteDecorations(value) {',
+            r'const listPrefixPattern = /^(?:[-+*•◦▪▫‣⁃])\s+(.+)$/u;',
+            "const strongWrapper = '**';",
+            'if (candidate && !listPrefixPattern.test(candidate)) line = candidate;',
+            'if (inner && !inner.includes(strongWrapper)) line = inner;',
             'normalizeExampleTextPasteLine(value) {',
+            'return this.stripExampleTextPasteDecorations(normalized);',
             'splitExampleTextPasteTableCells(rawLine) {',
             'isExampleTextPasteTableSeparator(rawLine) {',
             'isExampleTextPasteStructuralNoise(value) {',
@@ -9949,11 +9955,11 @@ class VocabAppTester:
                     const directTranslation = '打开窗户后，那种憋闷的感觉稍微好了一些。';
                     Object.defineProperty(navigator, 'clipboard', {
                       configurable:true,
-                      value:{readText:async () => `${directSource}\n${directTranslation}`}
+                      value:{readText:async () => `- **${directSource}**\n  - ${directTranslation}`}
                     });
                     const directClipboardResult = await app.pasteExampleTextPairs();
                     const afterClipboard = readRows();
-                    const directClipboardAppended = directClipboardResult === true
+                    const directClipboardDecorationsRemoved = directClipboardResult === true
                       && afterClipboard.length === 8
                       && afterClipboard[7]?.example === directSource
                       && afterClipboard[7]?.trans === directTranslation;
@@ -9973,16 +9979,57 @@ class VocabAppTester:
                     let manualPrevented = false;
                     const manualResult = await app.handleExampleOcrPaste({
                       target:textInput,
-                      clipboardData:{getData:type => type === 'text/plain' ? `${manualSource}\n${manualTranslation}` : '', items:[]},
+                      clipboardData:{getData:type => type === 'text/plain' ? `• ${manualSource}\n▪ ${manualTranslation}` : '', items:[]},
                       preventDefault:() => { manualPrevented = true; }
                     });
                     const afterManual = readRows();
-                    const manualFallbackAppended = manualResult === true
+                    const manualFallbackDecorationsRemoved = manualResult === true
                       && manualPrevented
                       && afterManual.length === 9
                       && afterManual[8]?.example === manualSource
                       && afterManual[8]?.trans === manualTranslation
                       && textInput?.hidden === true;
+                    const literalMinus = isKr ? '-5도에서도 시스템은 정상적으로 동작합니다.'
+                      : (isEn ? '-5 degrees is still within the supported range.' : '-5度でもシステムは正常に動作します。');
+                    const noSpaceOption = isKr ? '-옵션 값은 그대로 유지해야 합니다.'
+                      : (isEn ? '-option must remain part of the example text.' : '-オプションは例文の一部として残します。');
+                    const noSpaceAsterisk = isKr ? '*값은 포인터 표기의 일부입니다.'
+                      : (isEn ? '*pointer remains part of the example text.' : '*値はポインター表記の一部です。');
+                    const quotedText = isKr ? '“괄호와 인용부호”는 그대로 둡니다.'
+                      : (isEn ? '“Quotes and parentheses” stay unchanged.' : '「括弧と引用符」はそのまま残します。');
+                    const inlineMarkup = isKr ? '문장 안의 **강조** 표시는 그대로 둡니다.'
+                      : (isEn ? 'Keep **emphasis** inside the sentence unchanged.' : '文中の**強調**記号はそのまま残します。');
+                    const unbalancedMarkup = isKr ? '**닫히지 않은 표시는 그대로 둡니다.'
+                      : (isEn ? '**Unbalanced markup stays unchanged.' : '**閉じていない記号はそのまま残します。');
+                    const unknownSymbol = isKr ? '● 알 수 없는 기호는 그대로 둡니다.'
+                      : (isEn ? '● Unknown symbols stay unchanged.' : '● 未知の記号はそのまま残します。');
+                    const preservedInputs = [
+                      literalMinus,
+                      noSpaceOption,
+                      noSpaceAsterisk,
+                      quotedText,
+                      inlineMarkup,
+                      unbalancedMarkup,
+                      unknownSymbol,
+                      '__init__'
+                    ];
+                    const supportedMarkers = ['-', '+', '*', '•', '◦', '▪', '▫', '‣', '⁃'];
+                    const decoratedOnce = app.stripExampleTextPasteDecorations(`- **${directSource}**`);
+                    const multipleDecoratedPairs = app.parseExampleTextPairs([
+                      `- **${sources[0]}**`,
+                      `  - ${translations[0]}`,
+                      `- **${sources[1]}**`,
+                      `  - ${translations[1]}`
+                    ].join('\\n'));
+                    const multipleDecoratedPairsNormalized = multipleDecoratedPairs.length === 2
+                      && multipleDecoratedPairs[0]?.example === sources[0]
+                      && multipleDecoratedPairs[0]?.trans === translations[0]
+                      && multipleDecoratedPairs[1]?.example === sources[1]
+                      && multipleDecoratedPairs[1]?.trans === translations[1];
+                    const decoratorSafetyAndIdempotence = decoratedOnce === directSource
+                      && app.stripExampleTextPasteDecorations(decoratedOnce) === directSource
+                      && supportedMarkers.every(marker => app.stripExampleTextPasteDecorations(`${marker} ${directSource}`) === directSource)
+                      && preservedInputs.every(value => app.stripExampleTextPasteDecorations(value) === value);
                     const statusReportsAppend = document.getElementById('exampleImageOcrStatus')?.textContent.includes('已有例句保持不变');
                     const markdownSource = isKr ? '서로 가식적으로 대하지 말고 솔직하게 얘기하자.'
                       : (isEn ? "Let's stop pretending with each other and talk honestly." : 'お互いに取り繕わず、率直に話そう。');
@@ -10048,9 +10095,11 @@ class VocabAppTester:
                       reversedPairingExact,
                       oddLinesRejectedAtomically,
                       invalidLanguagesRejectedAtomically,
-                      directClipboardAppended,
+                      directClipboardDecorationsRemoved,
                       fallbackTextareaFocused,
-                      manualFallbackAppended,
+                      manualFallbackDecorationsRemoved,
+                      multipleDecoratedPairsNormalized,
+                      decoratorSafetyAndIdempotence,
                       markdownTableNoiseExtractedExactly,
                       markdownTwoCellAndHeaderHandled,
                       markdownArrowColumnHandled,
