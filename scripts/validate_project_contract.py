@@ -1336,6 +1336,42 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
     if card_actions_contract.get("statusMutationInFlightGuard") is True and "this.setMasteredMutationPending(id, true);" not in content:
         fail(errors, f"{relative_path}: 学习状态切换等待备用存储时未禁用同词条控件")
 
+    if card_actions_contract.get("deleteMutationDurability") == "verified-localStorage-or-confirmed-IndexedDB-before-result":
+        for token in (
+            "&& !SafeStorage.hasVolatileValue(this.DELETED_KEY);",
+            "const deletedRecords = this.getDeletedRecords ? this.getDeletedRecords() : {};",
+            "deletedJson: JSON.stringify(deletedRecords || {})",
+            "this.saveDeletedRecords(JSON.parse(snapshot.deletedJson || '{}'))",
+            "const mutationSnapshot = this.captureDirectWordMutationState();",
+            "this.persistDirectWordMutationWithFallback(",
+            "'⚠️ 删除失败：浏览器的 localStorage 与 IndexedDB 均未能持久保存，请重试'",
+            "this._lastWordDeletionMutationPromise = guardedPersistence;",
+        ):
+            if token not in content:
+                fail(errors, f"{relative_path}: 词条删除双层耐久事务缺少实现标记 {token}")
+    if card_actions_contract.get("deleteMutationInFlightGuard") is True:
+        for token in (
+            "if (this._wordDeletionMutationInFlight || !id) return false;",
+            "setWordDeletionPending(wordId, pending)",
+            "this._wordDeletionMutationInFlight = true;",
+            "deleteButton.disabled = Boolean(pending);",
+            "deleteButton.setAttribute('aria-busy', 'true');",
+            "deleteButton.removeAttribute('aria-busy');",
+            "this._wordDeletionMutationInFlight = false;",
+        ):
+            if token not in content:
+                fail(errors, f"{relative_path}: 词条删除等待期防重复或按钮忙碌态缺少实现标记 {token}")
+    if card_actions_contract.get("deleteMutationFailureBehavior") == "rollback-words-deleted-records-and-pending-cloud-state-refresh-all-views":
+        for token in (
+            "this.words = JSON.parse(snapshot.wordsJson);",
+            "this.savePendingCloudChanges(JSON.parse(snapshot.pendingJson || '{}'))",
+            "this.saveDeletedRecords(JSON.parse(snapshot.deletedJson || '{}'))",
+            "this.renderWordList();",
+            "this.updateStats();",
+        ):
+            if token not in content:
+                fail(errors, f"{relative_path}: 词条删除双层失败回滚三份状态或刷新视图缺少实现标记 {token}")
+
     detail_actions_contract = contract["uiContracts"]["detailModalActions"]
     detail_delete_id = str(detail_actions_contract.get("deleteButtonId") or "")
     detail_speak_id = str(detail_actions_contract.get("speakButtonId") or "")
@@ -1379,10 +1415,12 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "deleteCurrentDetailWord() {",
         "const wordId = this.currentDetailWordId;",
         "if (!wordId) return false;",
-        "const deleted = this.deleteWord(wordId);",
-        "if (!deleted) return false;",
-        "this.closeDetailModal();",
-        "return true;",
+        "const deletion = this.deleteWord(wordId);",
+        "const finish = deleted => {",
+        "if (!deletion || typeof deletion.then !== 'function') return finish(deletion);",
+        "const uiCompletion = Promise.resolve(deletion).then(finish);",
+        "this._lastWordDeletionUiPromise = uiCompletion;",
+        "return uiCompletion;",
     )
     for token in required_detail_delete_tokens:
         if token not in content:
@@ -1398,19 +1436,21 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         fail(errors, f"{relative_path}: 无法定位共享 deleteWord(id) 删除管线")
     else:
         confirmation_index = delete_word_body.find("confirm(")
+        snapshot_index = delete_word_body.find("const mutationSnapshot = this.captureDirectWordMutationState()")
         tombstone_index = delete_word_body.find("this.recordDeletedWord(target)")
         filter_index = delete_word_body.find("this.words = this.words.filter")
-        save_index = delete_word_body.find("this.saveData()")
-        if confirmation_index < 0 or any(index < 0 for index in (tombstone_index, filter_index, save_index)):
-            fail(errors, f"{relative_path}: deleteWord 缺少确认、墓碑、过滤或持久化步骤")
-        elif not (confirmation_index < tombstone_index < filter_index < save_index):
-            fail(errors, f"{relative_path}: deleteWord 必须在任何墓碑、词库及存储修改前确认")
+        persistence_index = delete_word_body.find("this.persistDirectWordMutationWithFallback(")
+        if confirmation_index < 0 or any(index < 0 for index in (snapshot_index, tombstone_index, filter_index, persistence_index)):
+            fail(errors, f"{relative_path}: deleteWord 缺少确认、删除前快照、墓碑、过滤或双层持久化步骤")
+        elif not (confirmation_index < snapshot_index < tombstone_index < filter_index < persistence_index):
+            fail(errors, f"{relative_path}: deleteWord 必须先确认和快照，再依次写墓碑、过滤词库并启动双层持久化")
         for token in (
             "if (!confirm(",
             "if (!target) return false;",
+            "this.showToast('⏳ 正在删除…');",
             "if (!persisted) return false;",
             "this.showToast('🗑️ 已删除');",
-            "return true;",
+            "const guardedPersistence = Promise.resolve(persistence).then(finish).finally(release);",
         ):
             if token not in delete_word_body:
                 fail(errors, f"{relative_path}: deleteWord 取消、失败或成功返回语义缺少 {token}")

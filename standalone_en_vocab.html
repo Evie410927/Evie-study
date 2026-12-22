@@ -2605,6 +2605,11 @@ body::-webkit-scrollbar,
   outline-offset: 2px;
 }
 
+.detail-delete-btn:disabled {
+  cursor: wait;
+  opacity: 0.58;
+}
+
 .card-actions {
   display: flex;
   gap: 12px;
@@ -6035,7 +6040,8 @@ class EnVocabApp {
       SafeStorage.setItem(this.STORAGE_KEY, JSON.stringify(this.words));
       SafeStorage.flushMemoryStore();
       const durable = !SafeStorage.hasVolatileValue(this.STORAGE_KEY)
-        && !SafeStorage.hasVolatileValue(this.PENDING_CLOUD_KEY);
+        && !SafeStorage.hasVolatileValue(this.PENDING_CLOUD_KEY)
+        && !SafeStorage.hasVolatileValue(this.DELETED_KEY);
       if (this.queueDurableSnapshot) this._lastSaveDataDurablePromise = this.queueDurableSnapshot();
       this.updateStats();
       if (!durable) {
@@ -6095,9 +6101,11 @@ class EnVocabApp {
 
   captureDirectWordMutationState() {
     const pendingCloudChanges = this.getPendingCloudChanges ? this.getPendingCloudChanges() : {};
+    const deletedRecords = this.getDeletedRecords ? this.getDeletedRecords() : {};
     return {
       wordsJson: JSON.stringify(Array.isArray(this.words) ? this.words : []),
-      pendingJson: JSON.stringify(pendingCloudChanges || {})
+      pendingJson: JSON.stringify(pendingCloudChanges || {}),
+      deletedJson: JSON.stringify(deletedRecords || {})
     };
   }
 
@@ -6107,6 +6115,7 @@ class EnVocabApp {
       this.words = JSON.parse(snapshot.wordsJson);
       SafeStorage.setItem(this.STORAGE_KEY, snapshot.wordsJson);
       if (this.savePendingCloudChanges) this.savePendingCloudChanges(JSON.parse(snapshot.pendingJson || '{}'));
+      if (this.saveDeletedRecords) this.saveDeletedRecords(JSON.parse(snapshot.deletedJson || '{}'));
       if (this.refreshWordFingerprints) this.refreshWordFingerprints();
       this.renderWordList();
       this.updateStats();
@@ -11369,27 +11378,66 @@ class EnVocabApp {
     return guardedPersistence;
   }
 
+  setWordDeletionPending(wordId, pending) {
+    const deleteButton = document.getElementById('detailDeleteBtn');
+    if (!deleteButton) return;
+    if (pending && String(this.currentDetailWordId || '') !== String(wordId || '')) return;
+    deleteButton.disabled = Boolean(pending);
+    if (pending) deleteButton.setAttribute('aria-busy', 'true');
+    else deleteButton.removeAttribute('aria-busy');
+  }
+
   deleteCurrentDetailWord() {
     const wordId = this.currentDetailWordId;
     if (!wordId) return false;
-    const deleted = this.deleteWord(wordId);
-    if (!deleted) return false;
-    this.closeDetailModal();
-    return true;
+    const deletion = this.deleteWord(wordId);
+    const finish = deleted => {
+      if (!deleted) return false;
+      if (String(this.currentDetailWordId || '') === String(wordId)) this.closeDetailModal();
+      return true;
+    };
+    if (!deletion || typeof deletion.then !== 'function') return finish(deletion);
+    const uiCompletion = Promise.resolve(deletion).then(finish);
+    this._lastWordDeletionUiPromise = uiCompletion;
+    return uiCompletion;
   }
 
   deleteWord(id) {
-    if (!id) return false;
+    if (this._wordDeletionMutationInFlight || !id) return false;
     if (!confirm('确定要删除这个英语单词吗？')) return false;
-    const target = this.words.find(w => w.id === id);
+    const target = this.words.find(w => String(w.id) === String(id));
     if (!target) return false;
+    const mutationSnapshot = this.captureDirectWordMutationState();
+    this._wordDeletionMutationInFlight = true;
+    this.setWordDeletionPending(id, true);
+    this.showToast('⏳ 正在删除…');
     this.recordDeletedWord(target);
-    this.words = this.words.filter(w => w.id !== id);
-    const persisted = this.saveData();
-    this.renderWordList();
-    if (!persisted) return false;
-    this.showToast('🗑️ 已删除');
-    return true;
+    this.words = this.words.filter(w => String(w.id) !== String(id));
+    const persistence = this.persistDirectWordMutationWithFallback(
+      mutationSnapshot,
+      '⚠️ 删除失败：浏览器的 localStorage 与 IndexedDB 均未能持久保存，请重试'
+    );
+    const finish = persisted => {
+      this.renderWordList();
+      this.updateStats();
+      if (!persisted) return false;
+      this.showToast('🗑️ 已删除');
+      return true;
+    };
+    const release = () => {
+      this._wordDeletionMutationInFlight = false;
+      this.setWordDeletionPending(id, false);
+    };
+    if (!persistence || typeof persistence.then !== 'function') {
+      try {
+        return finish(persistence);
+      } finally {
+        release();
+      }
+    }
+    const guardedPersistence = Promise.resolve(persistence).then(finish).finally(release);
+    this._lastWordDeletionMutationPromise = guardedPersistence;
+    return guardedPersistence;
   }
 
   getSearchFilteredWords() {

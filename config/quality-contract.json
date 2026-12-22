@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contractVersion": "2026-12-22.2",
+  "contractVersion": "2026-12-22.3",
   "authority": {
     "qualityContract": "config/quality-contract.json",
     "architecture": "docs/architecture.md",
@@ -273,6 +273,22 @@
       "statusMutationDurability": "verified-localStorage-or-confirmed-IndexedDB-before-result",
       "statusMutationFailureBehavior": "rollback-mastered-metadata-and-pending-cloud-state",
       "statusMutationInFlightGuard": true,
+      "deleteMutationDurability": "verified-localStorage-or-confirmed-IndexedDB-before-result",
+      "deleteMutationLocalDurabilityKeys": [
+        "words",
+        "pending-cloud-changes",
+        "deleted-records"
+      ],
+      "deleteMutationSnapshot": [
+        "words",
+        "deleted-records",
+        "pending-cloud-changes"
+      ],
+      "deleteMutationInFlightGuard": true,
+      "deleteMutationPendingUi": "disable-detail-delete-button-set-aria-busy-and-ignore-repeat",
+      "deleteMutationSuccessBehavior": "render-list-update-stats-and-show-single-success-without-reload",
+      "deleteMutationFailureBehavior": "rollback-words-deleted-records-and-pending-cloud-state-refresh-all-views",
+      "deleteMutationFeedback": "single-success-after-either-layer-or-single-failure-after-both-layers",
       "footerActions": [
         "speak",
         "edit",
@@ -296,11 +312,12 @@
       "deleteControlSizePx": 40,
       "deleteAccessibleName": "删除当前词条",
       "deleteEqualWidthWithPrimaryActions": false,
-      "deletePipeline": "shared-deleteWord-by-currentDetailWordId",
+      "deletePipeline": "await-shared-deleteWord-by-currentDetailWordId",
       "confirmationRequiredBeforeMutation": true,
       "cancelBehavior": "no-data-storage-view-history-or-current-detail-id-change",
-      "successBehavior": "close-detail-modal-clear-history-and-current-detail-id-after-deletion-is-accepted",
-      "failureBehavior": "keep-detail-context-open-without-success-feedback",
+      "pendingBehavior": "disable-delete-button-set-aria-busy-and-ignore-repeat-until-durability-result",
+      "successBehavior": "without-reload-refresh-list-and-stats-show-single-success-then-close-detail-and-clear-history-and-current-detail-id",
+      "failureBehavior": "after-both-layers-fail-rollback-words-deleted-records-and-pending-refresh-views-keep-detail-open-show-single-failure",
       "mirroredAcrossLanguages": true
     },
     "wordCopyControl": {
@@ -772,6 +789,8 @@
     "localPersistence": {
       "primary": "localStorage",
       "durableFallback": "IndexedDB",
+      "wordDeletePrimaryDurabilityKeys": ["words", "pending-cloud-changes", "deleted-records"],
+      "wordDeleteFallbackSnapshot": "words-pending-cloud-changes-and-deleted-records-together",
       "startupSelection": "newest-valid-snapshot",
       "staleNonEmptyPrimaryMustNotBlockFallback": true,
       "cloudBaselineAndWordsPersistTogetherBeforeSuccess": true,

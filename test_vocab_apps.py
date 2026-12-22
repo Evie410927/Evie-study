@@ -1541,28 +1541,54 @@ class VocabAppTester:
         )
         delete_word_body = delete_word_match.group(1) if delete_word_match else ''
         confirmation_index = delete_word_body.find('confirm(')
+        snapshot_index = delete_word_body.find('const mutationSnapshot = this.captureDirectWordMutationState()')
         tombstone_index = delete_word_body.find('this.recordDeletedWord(target)')
         filter_index = delete_word_body.find('this.words = this.words.filter')
-        save_index = delete_word_body.find('this.saveData()')
+        persistence_index = delete_word_body.find('this.persistDirectWordMutationWithFallback(')
         detail_delete_interaction = all(token in content for token in (
             "document.getElementById('detailDeleteBtn')?.addEventListener('click', (e) => {",
             'this.deleteCurrentDetailWord();',
             'deleteCurrentDetailWord() {',
             'const wordId = this.currentDetailWordId;',
-            'const deleted = this.deleteWord(wordId);',
-            'if (!deleted) return false;',
+            'const deletion = this.deleteWord(wordId);',
+            'if (!deletion || typeof deletion.then !== \'function\') return finish(deletion);',
+            'const uiCompletion = Promise.resolve(deletion).then(finish);',
+            'this._lastWordDeletionUiPromise = uiCompletion;',
             'this.closeDetailModal();',
         )) and all(token in delete_word_body for token in (
             'if (!confirm(',
             'if (!target) return false;',
+            'this.showToast(\'⏳ 正在删除…\');',
             'if (!persisted) return false;',
             "this.showToast('🗑️ 已删除');",
-            'return true;',
-        )) and confirmation_index >= 0 and confirmation_index < tombstone_index < filter_index < save_index
+            'const guardedPersistence = Promise.resolve(persistence).then(finish).finally(release);',
+        )) and confirmation_index >= 0 and confirmation_index < snapshot_index < tombstone_index < filter_index < persistence_index
         self.assert_true(
             detail_delete_interaction,
-            f"[{lang_name}] 详情删除-确认前零修改且仅持久化成功后关闭详情",
-            "详情删除未复用 currentDetailWordId→deleteWord，取消/失败返回语义不完整，或确认发生在修改之后",
+            f"[{lang_name}] 详情删除-确认前零修改、兼容备用事务且仅耐久成功后关闭详情",
+            "详情删除未复用 currentDetailWordId→deleteWord、未等待异步耐久结果，或确认/快照发生在修改之后",
+        )
+
+        delete_durability_contract = self.quality_contract["uiContracts"]["cardActions"]
+        delete_durability_static = all(token in content for token in (
+            '&& !SafeStorage.hasVolatileValue(this.DELETED_KEY);',
+            'const deletedRecords = this.getDeletedRecords ? this.getDeletedRecords() : {};',
+            'deletedJson: JSON.stringify(deletedRecords || {})',
+            "this.saveDeletedRecords(JSON.parse(snapshot.deletedJson || '{}'))",
+            'if (this._wordDeletionMutationInFlight || !id) return false;',
+            'setWordDeletionPending(wordId, pending) {',
+            'deleteButton.disabled = Boolean(pending);',
+            "deleteButton.setAttribute('aria-busy', 'true');",
+            "deleteButton.removeAttribute('aria-busy');",
+            'this._lastWordDeletionMutationPromise = guardedPersistence;',
+        ))
+        self.assert_true(
+            delete_durability_static
+            and delete_durability_contract.get('deleteMutationDurability') == 'verified-localStorage-or-confirmed-IndexedDB-before-result'
+            and delete_durability_contract.get('deleteMutationSnapshot') == ['words', 'deleted-records', 'pending-cloud-changes']
+            and delete_durability_contract.get('deleteMutationInFlightGuard') is True,
+            f"[{lang_name}] 词条删除-localStorage/IndexedDB 双层耐久、三份快照与等待防重复完整",
+            "词条删除未把墓碑纳入主存储判定/删除前快照，或缺少备用事务等待、按钮忙碌态和防重复锁",
         )
 
         word_list_isolated_scroll = 'flex-shrink: 0;' in content and '#wordList::-webkit-scrollbar' in content
@@ -1730,7 +1756,7 @@ class VocabAppTester:
         self.assert_true(mobile_cloud_durable_fallback, f"[{lang_name}] 云同步-手机 localStorage 受限时使用 IndexedDB 持久化并在重载后恢复", "云端数据下载后仍只依赖 localStorage，手机端可能因存储限制误报持久化失败")
 
         persistence_gated_feedback = (
-            content.count('const persisted = this.saveData();') >= 4
+            content.count('const persisted = this.saveData();') >= 3
             and (
                 content.count('if (!persisted) return;')
                 + content.count('if (!persisted) return false;')
@@ -1742,6 +1768,8 @@ class VocabAppTester:
             and 'const locallyPersisted = this.saveData({ reportFailure: false });' in content
             and 'if (!persisted) return false;' in content
             and 'this._lastMasteredMutationPromise = guardedPersistence;' in content
+            and 'this._lastWordDeletionMutationPromise = guardedPersistence;' in content
+            and 'this._lastWordDeletionUiPromise = uiCompletion;' in content
         )
         self.assert_true(persistence_gated_feedback, f"[{lang_name}] 持久化-编辑、相近表达、状态、删除、导入和清空仅在落盘成功后提示完成", "部分编辑入口仍可能在持久化失败后显示成功或继续完成后续动作")
 
@@ -8643,6 +8671,223 @@ class VocabAppTester:
                 ),
                 f"[{lang_name}] 浏览器详情删除-小按钮防误触、取消零副作用与确认删除完整",
                 f"详情删除布局、确认取消保护、墓碑/待上传持久化或关闭上下文不完整: {detail_delete_flow}",
+            )
+            detail_delete_durable_runtime = driver.execute_async_script("""
+                const done = arguments[arguments.length - 1];
+                (async () => {
+                  const app = window.app;
+                  const source = app?.words?.[0];
+                  if (!app || !source) {
+                    done(null);
+                    return;
+                  }
+                  if (app._durableSnapshotQueue) await app._durableSnapshotQueue.catch(() => false);
+                  const originalWords = JSON.parse(JSON.stringify(app.words || []));
+                  const originalStorage = SafeStorage.getItem(app.STORAGE_KEY);
+                  const originalDeleted = JSON.parse(JSON.stringify(app.getDeletedRecords ? app.getDeletedRecords() : {}));
+                  const originalPending = JSON.parse(JSON.stringify(app.getPendingCloudChanges ? app.getPendingCloudChanges() : {}));
+                  const originalState = {
+                    currentFilter: app.currentFilter,
+                    subFilter: app.subFilter,
+                    searchQuery: app.searchQuery,
+                    searchRestoreContext: app.searchRestoreContext ? JSON.parse(JSON.stringify(app.searchRestoreContext)) : null,
+                    selectedTags: [...(app.selectedTags || [])],
+                    selectedPartOfSpeech: [...(app.selectedPartOfSpeech || [])],
+                    currentPage: app.currentPage,
+                    ratingSort: app.ratingSort,
+                    detailId: app.currentDetailWordId,
+                    detailHistory: [...(app.detailModalHistory || [])],
+                    searchInputValue: document.getElementById('searchInput')?.value || ''
+                  };
+                  const originalConfirm = window.confirm;
+                  const originalQueueDurableSnapshot = app.queueDurableSnapshot;
+                  const originalShowToast = app.showToast;
+                  const storagePrototype = Object.getPrototypeOf(localStorage);
+                  const originalSetItem = storagePrototype.setItem;
+                  const blockedKeys = new Set([app.STORAGE_KEY, app.PENDING_CLOUD_KEY, app.DELETED_KEY].map(String));
+                  const setFixtureView = fixture => {
+                    app.currentFilter = 'all';
+                    app.subFilter = 'all';
+                    app.searchQuery = String(fixture.word || '').toLowerCase();
+                    app.searchRestoreContext = null;
+                    app.selectedTags = new Set();
+                    app.selectedPartOfSpeech = new Set();
+                    app.currentPage = 1;
+                    const searchInput = document.getElementById('searchInput');
+                    if (searchInput) searchInput.value = fixture.word;
+                    app.renderWordList();
+                    app.updateStats();
+                    app.showDetailModal(fixture.id, true);
+                    app.detailModalHistory = [String(source.id)];
+                  };
+                  const createFixture = async suffix => {
+                    const fixture = JSON.parse(JSON.stringify(source));
+                    fixture.id = `detail_delete_durable_${suffix}_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+                    fixture.word = `${String(source.word || 'fixture')} · ${suffix}`;
+                    fixture.createdAt = Date.now();
+                    fixture.updatedAt = Date.now();
+                    app.words.push(fixture);
+                    app.saveData({ reportFailure: false });
+                    if (app._lastSaveDataDurablePromise) await app._lastSaveDataDurablePromise.catch(() => false);
+                    setFixtureView(fixture);
+                    return fixture;
+                  };
+                  const blockPrimaryStorage = () => {
+                    storagePrototype.setItem = function(key, value) {
+                      if (blockedKeys.has(String(key))) {
+                        throw new DOMException('模拟词条删除 localStorage 容量受限', 'QuotaExceededError');
+                      }
+                      return originalSetItem.call(this, key, value);
+                    };
+                  };
+                  let toastMessages = [];
+                  let result = null;
+                  try {
+                    app.showToast = message => {
+                      toastMessages.push(String(message || ''));
+                      return originalShowToast.call(app, message);
+                    };
+
+                    const fallbackFixture = await createFixture('indexeddb-success');
+                    const fallbackCountBefore = Number(document.getElementById('count-all')?.textContent || 0);
+                    let fallbackConfirmCalls = 0;
+                    window.confirm = () => {
+                      fallbackConfirmCalls += 1;
+                      return true;
+                    };
+                    blockPrimaryStorage();
+                    toastMessages = [];
+                    const fallbackDeletion = app.deleteCurrentDetailWord();
+                    const pendingButton = document.getElementById('detailDeleteBtn');
+                    const fallbackGuardActive = app._wordDeletionMutationInFlight === true;
+                    const fallbackButtonLocked = pendingButton?.disabled === true
+                      && pendingButton?.getAttribute('aria-busy') === 'true';
+                    const repeatBlocked = app.deleteCurrentDetailWord() === false && fallbackConfirmCalls === 1;
+                    const pendingFeedbackVisible = toastMessages.filter(message => message.includes('正在删除')).length === 1;
+                    const fallbackUiPromise = app._lastWordDeletionUiPromise || fallbackDeletion;
+                    const fallbackSaved = await Promise.resolve(fallbackUiPromise) === true;
+                    const durableSnapshot = await DurableStorage.getItem(app.STORAGE_KEY);
+                    const fallbackDeletedRecord = durableSnapshot?.deletedRecords?.[String(fallbackFixture.id)];
+                    const fallbackPendingRecord = durableSnapshot?.pendingCloudChanges?.[String(fallbackFixture.id)];
+                    const fallbackNoReloadResult = fallbackSaved
+                      && !app.words.some(word => String(word.id) === String(fallbackFixture.id))
+                      && !durableSnapshot?.words?.some(word => String(word.id) === String(fallbackFixture.id))
+                      && Number(fallbackDeletedRecord?.deletedAt || 0) > 0
+                      && !!fallbackPendingRecord
+                      && !app.findWordCardById(fallbackFixture.id)
+                      && Number(document.getElementById('count-all')?.textContent || 0) === fallbackCountBefore - 1
+                      && !document.getElementById('detailModal')?.classList.contains('active')
+                      && app.currentDetailWordId === null
+                      && Array.isArray(app.detailModalHistory)
+                      && app.detailModalHistory.length === 0;
+                    const fallbackFeedbackExact = toastMessages.filter(message => message.includes('🗑️ 已删除')).length === 1
+                      && toastMessages.filter(message => message.includes('删除失败')).length === 0;
+                    const fallbackGuardReleased = app._wordDeletionMutationInFlight !== true
+                      && pendingButton?.disabled === false
+                      && !pendingButton?.hasAttribute('aria-busy');
+
+                    storagePrototype.setItem = originalSetItem;
+                    app.queueDurableSnapshot = originalQueueDurableSnapshot;
+                    const failureFixture = await createFixture('double-failure');
+                    const failureWordsBefore = JSON.stringify(app.words);
+                    const failureDeletedBefore = JSON.stringify(app.getDeletedRecords ? app.getDeletedRecords() : {});
+                    const failurePendingBefore = JSON.stringify(app.getPendingCloudChanges ? app.getPendingCloudChanges() : {});
+                    const failureStorageBefore = SafeStorage.getItem(app.STORAGE_KEY);
+                    const failureCountBefore = Number(document.getElementById('count-all')?.textContent || 0);
+                    const failureHistoryBefore = JSON.stringify(app.detailModalHistory || []);
+                    let failureConfirmCalls = 0;
+                    window.confirm = () => {
+                      failureConfirmCalls += 1;
+                      return true;
+                    };
+                    app.queueDurableSnapshot = () => Promise.resolve(false);
+                    blockPrimaryStorage();
+                    toastMessages = [];
+                    const failedDeletion = app.deleteCurrentDetailWord();
+                    const failurePendingButton = document.getElementById('detailDeleteBtn');
+                    const failureGuardActive = app._wordDeletionMutationInFlight === true;
+                    const failureButtonLocked = failurePendingButton?.disabled === true
+                      && failurePendingButton?.getAttribute('aria-busy') === 'true';
+                    const failureUiPromise = app._lastWordDeletionUiPromise || failedDeletion;
+                    const doubleFailureRejected = await Promise.resolve(failureUiPromise) === false;
+                    const doubleFailureRolledBack = doubleFailureRejected
+                      && JSON.stringify(app.words) === failureWordsBefore
+                      && JSON.stringify(app.getDeletedRecords ? app.getDeletedRecords() : {}) === failureDeletedBefore
+                      && JSON.stringify(app.getPendingCloudChanges ? app.getPendingCloudChanges() : {}) === failurePendingBefore
+                      && SafeStorage.getItem(app.STORAGE_KEY) === failureStorageBefore
+                      && !!app.findWordCardById(failureFixture.id)
+                      && Number(document.getElementById('count-all')?.textContent || 0) === failureCountBefore
+                      && document.getElementById('detailModal')?.classList.contains('active') === true
+                      && String(app.currentDetailWordId) === String(failureFixture.id)
+                      && JSON.stringify(app.detailModalHistory || []) === failureHistoryBefore;
+                    const failureFeedbackExact = toastMessages.filter(message => message.includes('删除失败')).length === 1
+                      && toastMessages.filter(message => message.includes('🗑️ 已删除')).length === 0;
+                    const failureGuardReleased = app._wordDeletionMutationInFlight !== true
+                      && failurePendingButton?.disabled === false
+                      && !failurePendingButton?.hasAttribute('aria-busy')
+                      && failureConfirmCalls === 1;
+                    result = {
+                      fallbackGuardActive,
+                      fallbackButtonLocked,
+                      repeatBlocked,
+                      pendingFeedbackVisible,
+                      fallbackSaved,
+                      fallbackNoReloadResult,
+                      fallbackFeedbackExact,
+                      fallbackGuardReleased,
+                      failureGuardActive,
+                      failureButtonLocked,
+                      doubleFailureRejected,
+                      doubleFailureRolledBack,
+                      failureFeedbackExact,
+                      failureGuardReleased,
+                    };
+                  } finally {
+                    storagePrototype.setItem = originalSetItem;
+                    window.confirm = originalConfirm;
+                    app.queueDurableSnapshot = originalQueueDurableSnapshot;
+                    app.showToast = originalShowToast;
+                    app._wordDeletionMutationInFlight = false;
+                    app._lastWordDeletionMutationPromise = null;
+                    app._lastWordDeletionUiPromise = null;
+                    app.words = JSON.parse(JSON.stringify(originalWords));
+                    if (originalStorage === null) SafeStorage.removeItem(app.STORAGE_KEY);
+                    else SafeStorage.setItem(app.STORAGE_KEY, originalStorage);
+                    if (app.saveDeletedRecords) app.saveDeletedRecords(originalDeleted);
+                    if (app.savePendingCloudChanges) app.savePendingCloudChanges(originalPending);
+                    SafeStorage.flushMemoryStore();
+                    if (app.refreshWordFingerprints) app.refreshWordFingerprints();
+                    await app.persistDurableSnapshot();
+                    app.currentFilter = originalState.currentFilter;
+                    app.subFilter = originalState.subFilter;
+                    app.searchQuery = originalState.searchQuery;
+                    app.searchRestoreContext = originalState.searchRestoreContext;
+                    app.selectedTags = new Set(originalState.selectedTags);
+                    app.selectedPartOfSpeech = new Set(originalState.selectedPartOfSpeech);
+                    app.currentPage = originalState.currentPage;
+                    app.ratingSort = originalState.ratingSort;
+                    const searchInput = document.getElementById('searchInput');
+                    if (searchInput) searchInput.value = originalState.searchInputValue;
+                    app.renderWordList();
+                    app.updateStats();
+                    if (originalState.detailId && app.words.some(word => String(word.id) === String(originalState.detailId))) {
+                      app.detailModalHistory = [...originalState.detailHistory];
+                      app.showDetailModal(originalState.detailId, true);
+                    } else {
+                      app.closeDetailModal();
+                    }
+                  }
+                  done(result);
+                })().catch(error => done({ error: String(error?.stack || error?.message || error) }));
+            """)
+            self.assert_true(
+                bool(
+                    detail_delete_durable_runtime
+                    and not detail_delete_durable_runtime.get('error')
+                    and all(detail_delete_durable_runtime.values())
+                ),
+                f"[{lang_name}] 浏览器词条删除-localStorage失败等待IndexedDB、无需刷新反馈及双层失败原子回滚",
+                f"词条删除备用保存、等待锁、即时界面反馈或三份状态回滚异常: {detail_delete_durable_runtime}",
             )
             detail_modal_viewport_usage = driver.execute_script("""
                 const modal = document.getElementById('detailModal');
