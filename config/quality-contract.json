@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contractVersion": "2026-12-22.1",
+  "contractVersion": "2026-12-22.2",
   "authority": {
     "qualityContract": "config/quality-contract.json",
     "architecture": "docs/architecture.md",
@@ -31,7 +31,8 @@
       "docs/decisions/ADR-024-english-vocabulary-app.md",
       "docs/decisions/ADR-025-work-it-vocabulary-app.md",
       "docs/decisions/ADR-026-work-spreadsheet-seed-import.md",
-      "docs/decisions/ADR-027-work-all-fields-optional.md"
+      "docs/decisions/ADR-027-work-all-fields-optional.md",
+      "docs/decisions/ADR-028-detail-modal-delete-action.md"
     ]
   },
   "mirroredApps": [
@@ -279,6 +280,28 @@
       ],
       "footerContainsStatusToggle": false,
       "partOfSpeechIsCustomTag": false
+    },
+    "detailModalActions": {
+      "footerClass": "detail-footer",
+      "deleteButtonId": "detailDeleteBtn",
+      "speakButtonId": "detailSpeakBtn",
+      "editButtonId": "detailEditBtn",
+      "order": [
+        "delete",
+        "speak",
+        "edit"
+      ],
+      "deletePlacement": "immediately-before-speak",
+      "deleteControl": "compact-icon-only-danger-button",
+      "deleteControlSizePx": 40,
+      "deleteAccessibleName": "删除当前词条",
+      "deleteEqualWidthWithPrimaryActions": false,
+      "deletePipeline": "shared-deleteWord-by-currentDetailWordId",
+      "confirmationRequiredBeforeMutation": true,
+      "cancelBehavior": "no-data-storage-view-history-or-current-detail-id-change",
+      "successBehavior": "close-detail-modal-clear-history-and-current-detail-id-after-deletion-is-accepted",
+      "failureBehavior": "keep-detail-context-open-without-success-feedback",
+      "mirroredAcrossLanguages": true
     },
     "wordCopyControl": {
       "contexts": [

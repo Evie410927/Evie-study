@@ -1506,6 +1506,65 @@ class VocabAppTester:
         )) and 'window.app.closeDetailModal(); window.app.editWord(id);' not in content
         self.assert_true(detail_editor_returns_to_detail, f"[{lang_name}] 详情→编辑-保存或×关闭编辑层后恢复原详情、历史与滚动位置", "详情编辑仍直接销毁详情弹窗，或编辑层关闭后未恢复原卡片上下文")
 
+        detail_actions_contract = self.quality_contract["uiContracts"]["detailModalActions"]
+        detail_delete_id = detail_actions_contract["deleteButtonId"]
+        detail_speak_id = detail_actions_contract["speakButtonId"]
+        detail_edit_id = detail_actions_contract["editButtonId"]
+        detail_delete_pos = content.find(f'id="{detail_delete_id}"')
+        detail_speak_pos = content.find(f'id="{detail_speak_id}"')
+        detail_edit_pos = content.find(f'id="{detail_edit_id}"')
+        detail_delete_css_match = re.search(r'\.detail-delete-btn\s*\{([^}]*)\}', content, re.DOTALL)
+        detail_delete_css = detail_delete_css_match.group(1) if detail_delete_css_match else ''
+        detail_delete_size = int(detail_actions_contract["deleteControlSizePx"])
+        detail_delete_structure = (
+            detail_delete_pos >= 0
+            and detail_delete_pos < detail_speak_pos < detail_edit_pos
+            and f'id="{detail_delete_id}" type="button"' in content
+            and f'aria-label="{detail_actions_contract["deleteAccessibleName"]}"' in content
+            and f'title="{detail_actions_contract["deleteAccessibleName"]}"' in content
+            and f'flex: 0 0 {detail_delete_size}px;' in detail_delete_css
+            and f'width: {detail_delete_size}px;' in detail_delete_css
+            and f'min-width: {detail_delete_size}px;' in detail_delete_css
+            and f'height: {detail_delete_size}px;' in detail_delete_css
+            and 'color: var(--accent-danger);' in detail_delete_css
+        )
+        self.assert_true(
+            detail_delete_structure,
+            f"[{lang_name}] 详情底栏-小型删除按钮位于发音左侧且具备无障碍危险样式",
+            "详情删除按钮缺失、顺序错误、未固定为 40×40px，或缺少 title/aria-label/危险色",
+        )
+
+        delete_word_match = re.search(
+            r'\n\s*deleteWord\(id\)\s*\{(.*?)\n\s*getSearchFilteredWords\(',
+            content,
+            re.DOTALL,
+        )
+        delete_word_body = delete_word_match.group(1) if delete_word_match else ''
+        confirmation_index = delete_word_body.find('confirm(')
+        tombstone_index = delete_word_body.find('this.recordDeletedWord(target)')
+        filter_index = delete_word_body.find('this.words = this.words.filter')
+        save_index = delete_word_body.find('this.saveData()')
+        detail_delete_interaction = all(token in content for token in (
+            "document.getElementById('detailDeleteBtn')?.addEventListener('click', (e) => {",
+            'this.deleteCurrentDetailWord();',
+            'deleteCurrentDetailWord() {',
+            'const wordId = this.currentDetailWordId;',
+            'const deleted = this.deleteWord(wordId);',
+            'if (!deleted) return false;',
+            'this.closeDetailModal();',
+        )) and all(token in delete_word_body for token in (
+            'if (!confirm(',
+            'if (!target) return false;',
+            'if (!persisted) return false;',
+            "this.showToast('🗑️ 已删除');",
+            'return true;',
+        )) and confirmation_index >= 0 and confirmation_index < tombstone_index < filter_index < save_index
+        self.assert_true(
+            detail_delete_interaction,
+            f"[{lang_name}] 详情删除-确认前零修改且仅持久化成功后关闭详情",
+            "详情删除未复用 currentDetailWordId→deleteWord，取消/失败返回语义不完整，或确认发生在修改之后",
+        )
+
         word_list_isolated_scroll = 'flex-shrink: 0;' in content and '#wordList::-webkit-scrollbar' in content
         self.assert_true(word_list_isolated_scroll, f"[{lang_name}] 布局-#wordList 独立滚动与搜索/Tag控件置顶固定不动", "缺少 #wordList 独立滚动或 flex-shrink: 0 防压缩设置")
 
@@ -1672,7 +1731,10 @@ class VocabAppTester:
 
         persistence_gated_feedback = (
             content.count('const persisted = this.saveData();') >= 4
-            and content.count('if (!persisted) return;') >= 3
+            and (
+                content.count('if (!persisted) return;')
+                + content.count('if (!persisted) return false;')
+            ) >= 4
             and 'let persisted = this.saveData({ reportFailure: false });' in content
             and 'persisted = await this.confirmLastSaveDataDurableFallback();' in content
             and 'this.words = JSON.parse(wordsBeforeSave);' in content
@@ -8429,6 +8491,159 @@ class VocabAppTester:
                 "点击第一张 .word-card 后 #detailModal 未进入 active 状态",
             )
             time.sleep(0.2)
+            detail_delete_flow = driver.execute_script("""
+                const app = window.app;
+                const modal = document.getElementById('detailModal');
+                const originalConfirm = window.confirm;
+                const originalWords = JSON.parse(JSON.stringify(app.words || []));
+                const originalDeleted = JSON.parse(JSON.stringify(app.getDeletedRecords ? app.getDeletedRecords() : {}));
+                const originalPending = JSON.parse(JSON.stringify(app.getPendingCloudChanges ? app.getPendingCloudChanges() : {}));
+                const originalState = {
+                  currentFilter: app.currentFilter,
+                  subFilter: app.subFilter,
+                  searchQuery: app.searchQuery,
+                  searchRestoreContext: app.searchRestoreContext ? JSON.parse(JSON.stringify(app.searchRestoreContext)) : null,
+                  selectedTags: [...(app.selectedTags || [])],
+                  selectedPartOfSpeech: [...(app.selectedPartOfSpeech || [])],
+                  currentPage: app.currentPage,
+                  ratingSort: app.ratingSort,
+                  detailId: app.currentDetailWordId,
+                  detailHistory: [...(app.detailModalHistory || [])],
+                  searchInputValue: document.getElementById('searchInput')?.value || ''
+                };
+                const source = app.words.find(word => String(word.id) === String(app.currentDetailWordId)) || app.words[0];
+                let result = { setup:false };
+                try {
+                  if (!source) return result;
+                  const fixtureId = `detail_delete_fixture_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+                  const fixture = JSON.parse(JSON.stringify(source));
+                  fixture.id = fixtureId;
+                  fixture.word = `${String(source.word || 'fixture')} · detail delete fixture`;
+                  fixture.createdAt = Date.now();
+                  fixture.updatedAt = Date.now();
+                  app.words.push(fixture);
+                  app.saveData();
+                  app.currentFilter = 'all';
+                  app.subFilter = 'all';
+                  app.searchQuery = fixture.word.toLowerCase();
+                  app.searchRestoreContext = null;
+                  app.selectedTags = new Set();
+                  app.selectedPartOfSpeech = new Set();
+                  app.currentPage = 1;
+                  const searchInput = document.getElementById('searchInput');
+                  if (searchInput) searchInput.value = fixture.word;
+                  app.renderWordList();
+                  app.showDetailModal(fixtureId, true);
+                  app.detailModalHistory = [String(source.id)];
+
+                  const deleteButton = document.getElementById('detailDeleteBtn');
+                  const speakButton = document.getElementById('detailSpeakBtn');
+                  const editButton = document.getElementById('detailEditBtn');
+                  const deleteRect = deleteButton?.getBoundingClientRect();
+                  const speakRect = speakButton?.getBoundingClientRect();
+                  const editRect = editButton?.getBoundingClientRect();
+                  const compactLeftPlacement = !!deleteRect && !!speakRect && !!editRect
+                    && deleteRect.right <= speakRect.left
+                    && speakRect.right <= editRect.left
+                    && Math.abs(deleteRect.width - 40) <= 1
+                    && deleteRect.width < speakRect.width
+                    && deleteButton?.textContent.trim() === '🗑️'
+                    && deleteButton?.getAttribute('title') === '删除当前词条'
+                    && deleteButton?.getAttribute('aria-label') === '删除当前词条';
+                  const fixtureCardVisibleBeforeDelete = !!app.findWordCardById(fixtureId);
+                  const cancellationBaseline = {
+                    words: JSON.stringify(app.words),
+                    storedWords: SafeStorage.getItem(app.STORAGE_KEY),
+                    deleted: JSON.stringify(app.getDeletedRecords ? app.getDeletedRecords() : {}),
+                    pending: JSON.stringify(app.getPendingCloudChanges ? app.getPendingCloudChanges() : {}),
+                    currentDetailWordId: app.currentDetailWordId,
+                    detailHistory: JSON.stringify(app.detailModalHistory || []),
+                    toastText: document.getElementById('toast')?.textContent || ''
+                  };
+                  let confirmCalls = 0;
+                  window.confirm = () => {
+                    confirmCalls += 1;
+                    return confirmCalls > 1;
+                  };
+
+                  deleteButton?.click();
+                  const cancelKeptEverything = confirmCalls === 1
+                    && JSON.stringify(app.words) === cancellationBaseline.words
+                    && SafeStorage.getItem(app.STORAGE_KEY) === cancellationBaseline.storedWords
+                    && JSON.stringify(app.getDeletedRecords ? app.getDeletedRecords() : {}) === cancellationBaseline.deleted
+                    && JSON.stringify(app.getPendingCloudChanges ? app.getPendingCloudChanges() : {}) === cancellationBaseline.pending
+                    && app.currentDetailWordId === cancellationBaseline.currentDetailWordId
+                    && JSON.stringify(app.detailModalHistory || []) === cancellationBaseline.detailHistory
+                    && modal?.classList.contains('active') === true
+                    && (document.getElementById('toast')?.textContent || '') === cancellationBaseline.toastText;
+
+                  const totalBeforeDelete = app.words.length;
+                  const allCountBeforeDelete = Number(document.getElementById('count-all')?.textContent || 0);
+                  document.getElementById('detailDeleteBtn')?.click();
+                  const storedWordsAfterDelete = JSON.parse(SafeStorage.getItem(app.STORAGE_KEY) || '[]');
+                  const deletedAfterDelete = app.getDeletedRecords ? app.getDeletedRecords() : {};
+                  const pendingAfterDelete = app.getPendingCloudChanges ? app.getPendingCloudChanges() : {};
+                  const confirmedDeletionComplete = confirmCalls === 2
+                    && app.words.length === totalBeforeDelete - 1
+                    && !app.words.some(word => String(word.id) === fixtureId)
+                    && !storedWordsAfterDelete.some(word => String(word.id) === fixtureId)
+                    && Number(deletedAfterDelete?.[fixtureId]?.deletedAt || 0) > 0
+                    && !!pendingAfterDelete?.[fixtureId]
+                    && !app.findWordCardById(fixtureId)
+                    && Number(document.getElementById('count-all')?.textContent || 0) === allCountBeforeDelete - 1
+                    && modal?.classList.contains('active') === false
+                    && app.currentDetailWordId === null
+                    && Array.isArray(app.detailModalHistory)
+                    && app.detailModalHistory.length === 0
+                    && (document.getElementById('toast')?.textContent || '').includes('已删除');
+                  result = {
+                    setup:true,
+                    compactLeftPlacement,
+                    fixtureCardVisibleBeforeDelete,
+                    cancelKeptEverything,
+                    confirmedDeletionComplete
+                  };
+                } finally {
+                  window.confirm = originalConfirm;
+                  app.words = originalWords;
+                  if (app.saveDeletedRecords) app.saveDeletedRecords(originalDeleted);
+                  if (app.savePendingCloudChanges) app.savePendingCloudChanges(originalPending);
+                  SafeStorage.setItem(app.STORAGE_KEY, JSON.stringify(originalWords));
+                  if (app.refreshWordFingerprints) app.refreshWordFingerprints();
+                  app.currentFilter = originalState.currentFilter;
+                  app.subFilter = originalState.subFilter;
+                  app.searchQuery = originalState.searchQuery;
+                  app.searchRestoreContext = originalState.searchRestoreContext;
+                  app.selectedTags = new Set(originalState.selectedTags);
+                  app.selectedPartOfSpeech = new Set(originalState.selectedPartOfSpeech);
+                  app.currentPage = originalState.currentPage;
+                  app.ratingSort = originalState.ratingSort;
+                  const searchInput = document.getElementById('searchInput');
+                  if (searchInput) searchInput.value = originalState.searchInputValue;
+                  app.renderWordList();
+                  app.updateStats();
+                  app.detailModalHistory = [...originalState.detailHistory];
+                  app.currentDetailWordId = originalState.detailId;
+                  if (originalState.detailId && app.words.some(word => String(word.id) === String(originalState.detailId))) {
+                    app.showDetailModal(originalState.detailId, true);
+                  } else {
+                    app.closeDetailModal();
+                  }
+                }
+                return result;
+            """)
+            self.assert_true(
+                bool(
+                    detail_delete_flow
+                    and detail_delete_flow.get('setup')
+                    and detail_delete_flow.get('compactLeftPlacement')
+                    and detail_delete_flow.get('fixtureCardVisibleBeforeDelete')
+                    and detail_delete_flow.get('cancelKeptEverything')
+                    and detail_delete_flow.get('confirmedDeletionComplete')
+                ),
+                f"[{lang_name}] 浏览器详情删除-小按钮防误触、取消零副作用与确认删除完整",
+                f"详情删除布局、确认取消保护、墓碑/待上传持久化或关闭上下文不完整: {detail_delete_flow}",
+            )
             detail_modal_viewport_usage = driver.execute_script("""
                 const modal = document.getElementById('detailModal');
                 const sheet = modal?.querySelector('.detail-sheet');

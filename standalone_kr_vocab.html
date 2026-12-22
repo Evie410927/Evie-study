@@ -2334,6 +2334,33 @@ body::-webkit-scrollbar,
   flex: 0 0 auto;
 }
 
+.detail-delete-btn {
+  flex: 0 0 40px;
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent-danger);
+  background: rgba(239, 68, 68, 0.08);
+  border-color: rgba(239, 68, 68, 0.34);
+  box-shadow: none;
+}
+
+.detail-delete-btn:hover,
+.detail-delete-btn:active {
+  color: #f87171;
+  background: rgba(239, 68, 68, 0.15);
+  border-color: rgba(239, 68, 68, 0.55);
+}
+
+.detail-delete-btn:focus-visible {
+  outline: 2px solid var(--accent-danger);
+  outline-offset: 2px;
+}
+
 .card-actions {
   display: flex;
   gap: 12px;
@@ -17865,6 +17892,7 @@ body::-webkit-scrollbar,
           </div>
         </div>
         <div class="detail-footer">
+          <button id="detailDeleteBtn" type="button" class="btn-secondary detail-delete-btn" aria-label="删除当前词条" title="删除当前词条">🗑️</button>
           <button id="detailSpeakBtn" class="btn-secondary" style="flex: 1;">🔊 发音</button>
           <button id="detailEditBtn" type="button" class="btn-primary" style="flex: 1;">✏️ 编辑卡片</button>
         </div>
@@ -24314,6 +24342,10 @@ class KrVocabApp {
       document.getElementById('detailModal')?.addEventListener('click', (e) => {
         if (e.target.id === 'detailModal') this.closeDetailModal();
       });
+      document.getElementById('detailDeleteBtn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.deleteCurrentDetailWord();
+      });
       document.getElementById('detailSpeakBtn')?.addEventListener('click', () => {
         const word = this.words.find(w => w.id === this.currentDetailWordId);
         if (word) this.speakWord(word.word);
@@ -27686,18 +27718,27 @@ class KrVocabApp {
     return guardedPersistence;
   }
 
+  deleteCurrentDetailWord() {
+    const wordId = this.currentDetailWordId;
+    if (!wordId) return false;
+    const deleted = this.deleteWord(wordId);
+    if (!deleted) return false;
+    this.closeDetailModal();
+    return true;
+  }
+
   deleteWord(id) {
-    if (confirm('确定要删除这个韩语单词吗？')) {
-      const target = this.words.find(w => w.id === id);
-      if (target) {
-        this.recordDeletedWord(target);
-      }
-      this.words = this.words.filter(w => w.id !== id);
-      const persisted = this.saveData();
-      this.renderWordList();
-      if (!persisted) return;
-      this.showToast('🗑️ 已删除');
-    }
+    if (!id) return false;
+    if (!confirm('确定要删除这个韩语单词吗？')) return false;
+    const target = this.words.find(w => w.id === id);
+    if (!target) return false;
+    this.recordDeletedWord(target);
+    this.words = this.words.filter(w => w.id !== id);
+    const persisted = this.saveData();
+    this.renderWordList();
+    if (!persisted) return false;
+    this.showToast('🗑️ 已删除');
+    return true;
   }
 
   getSearchFilteredWords() {

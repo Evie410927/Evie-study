@@ -1336,6 +1336,85 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
     if card_actions_contract.get("statusMutationInFlightGuard") is True and "this.setMasteredMutationPending(id, true);" not in content:
         fail(errors, f"{relative_path}: 学习状态切换等待备用存储时未禁用同词条控件")
 
+    detail_actions_contract = contract["uiContracts"]["detailModalActions"]
+    detail_delete_id = str(detail_actions_contract.get("deleteButtonId") or "")
+    detail_speak_id = str(detail_actions_contract.get("speakButtonId") or "")
+    detail_edit_id = str(detail_actions_contract.get("editButtonId") or "")
+    detail_delete_element = parser.elements_by_id.get(detail_delete_id)
+    detail_speak_element = parser.elements_by_id.get(detail_speak_id)
+    detail_edit_element = parser.elements_by_id.get(detail_edit_id)
+    if not detail_delete_element:
+        fail(errors, f"{relative_path}: 详情底栏缺少紧凑删除按钮 #{detail_delete_id}")
+    else:
+        delete_attrs = detail_delete_element.get("attrs", {})
+        expected_accessible_name = str(detail_actions_contract.get("deleteAccessibleName") or "")
+        if detail_delete_element.get("tag") != "button" or delete_attrs.get("type") != "button":
+            fail(errors, f"{relative_path}: #{detail_delete_id} 必须是 type=button 的独立按钮")
+        if delete_attrs.get("aria-label") != expected_accessible_name or delete_attrs.get("title") != expected_accessible_name:
+            fail(errors, f"{relative_path}: #{detail_delete_id} 的 title 与 aria-label 必须为 {expected_accessible_name!r}")
+        if "detail-delete-btn" not in str(delete_attrs.get("class", "")).split():
+            fail(errors, f"{relative_path}: #{detail_delete_id} 缺少 detail-delete-btn 紧凑危险操作类")
+    if not detail_speak_element or detail_speak_element.get("previous_sibling_id") != detail_delete_id:
+        fail(errors, f"{relative_path}: 详情删除按钮必须紧邻位于发音按钮左侧")
+    if not detail_edit_element or detail_edit_element.get("previous_sibling_id") != detail_speak_id:
+        fail(errors, f"{relative_path}: 详情底栏顺序必须为删除、发音、编辑")
+
+    detail_delete_css = re.search(r"\.detail-delete-btn\s*\{([^}]*)\}", content, re.DOTALL)
+    detail_delete_css_body = detail_delete_css.group(1) if detail_delete_css else ""
+    expected_delete_size = int(detail_actions_contract.get("deleteControlSizePx") or 0)
+    for css_token in (
+        f"flex: 0 0 {expected_delete_size}px;",
+        f"width: {expected_delete_size}px;",
+        f"min-width: {expected_delete_size}px;",
+        f"height: {expected_delete_size}px;",
+        "color: var(--accent-danger);",
+    ):
+        if css_token not in detail_delete_css_body:
+            fail(errors, f"{relative_path}: 详情删除按钮缺少紧凑危险样式 {css_token}")
+
+    required_detail_delete_tokens = (
+        "document.getElementById('detailDeleteBtn')?.addEventListener('click', (e) => {",
+        "e.stopPropagation();",
+        "this.deleteCurrentDetailWord();",
+        "deleteCurrentDetailWord() {",
+        "const wordId = this.currentDetailWordId;",
+        "if (!wordId) return false;",
+        "const deleted = this.deleteWord(wordId);",
+        "if (!deleted) return false;",
+        "this.closeDetailModal();",
+        "return true;",
+    )
+    for token in required_detail_delete_tokens:
+        if token not in content:
+            fail(errors, f"{relative_path}: 详情删除交互缺少实现标记 {token}")
+
+    delete_word_match = re.search(
+        r"\n\s*deleteWord\(id\)\s*\{(.*?)\n\s*getSearchFilteredWords\(",
+        content,
+        re.DOTALL,
+    )
+    delete_word_body = delete_word_match.group(1) if delete_word_match else ""
+    if not delete_word_body:
+        fail(errors, f"{relative_path}: 无法定位共享 deleteWord(id) 删除管线")
+    else:
+        confirmation_index = delete_word_body.find("confirm(")
+        tombstone_index = delete_word_body.find("this.recordDeletedWord(target)")
+        filter_index = delete_word_body.find("this.words = this.words.filter")
+        save_index = delete_word_body.find("this.saveData()")
+        if confirmation_index < 0 or any(index < 0 for index in (tombstone_index, filter_index, save_index)):
+            fail(errors, f"{relative_path}: deleteWord 缺少确认、墓碑、过滤或持久化步骤")
+        elif not (confirmation_index < tombstone_index < filter_index < save_index):
+            fail(errors, f"{relative_path}: deleteWord 必须在任何墓碑、词库及存储修改前确认")
+        for token in (
+            "if (!confirm(",
+            "if (!target) return false;",
+            "if (!persisted) return false;",
+            "this.showToast('🗑️ 已删除');",
+            "return true;",
+        ):
+            if token not in delete_word_body:
+                fail(errors, f"{relative_path}: deleteWord 取消、失败或成功返回语义缺少 {token}")
+
     pronunciation_contract = contract["uiContracts"]["inlinePronunciationNote"]
     if pronunciation_contract.get("emptyActivationPersistence") == "no-write-no-failure-feedback":
         start_note_match = re.search(
