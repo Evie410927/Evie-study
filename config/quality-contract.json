@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contractVersion": "2026-12-23.1",
+  "contractVersion": "2026-12-23.2",
   "authority": {
     "qualityContract": "config/quality-contract.json",
     "architecture": "docs/architecture.md",
@@ -323,7 +323,8 @@
     "wordCopyControl": {
       "contexts": [
         "list-card-title",
-        "detail-modal-title"
+        "detail-modal-title",
+        "similar-word-card-title"
       ],
       "placement": "immediately-after-word",
       "copiedValue": "word-field-only",
@@ -332,7 +333,12 @@
       "iconFontSizePx": 12,
       "listTitleGapPx": 6,
       "detailTitleGapPx": 5,
-      "eventIsolation": "must-not-open-or-close-detail-modal",
+      "similarTitleGapPx": 6,
+      "similarCardClass": "similar-word-copy-btn",
+      "similarCardSharedHosts": ["detailSimilarBlock", "cardBackSimilarBlock"],
+      "sharedHandler": "copyWordText",
+      "eventIsolation": "must-not-open-close-or-navigate-detail-modal",
+      "similarCardInteractionIsolation": "must-not-start-drag-or-reorder-similar-word-card",
       "preferredApi": "navigator.clipboard.writeText",
       "fallback": "temporary-textarea-document-execCommand-copy",
       "successFeedback": "temporary-inline-check-and-toast",

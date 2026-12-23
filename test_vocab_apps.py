@@ -3454,6 +3454,46 @@ class VocabAppTester:
             "列表右上角缺少常显可切换状态 Label、未位于星级左侧，或底部状态按钮未移除",
         )
 
+        word_copy_contract = self.quality_contract["uiContracts"]["wordCopyControl"]
+        similar_copy_context_enabled = "similar-word-card-title" in word_copy_contract.get("contexts", [])
+        similar_copy_match = re.search(
+            r"renderSimilarBlockHtml\(similarWords, targetWord\)\s*\{(.*?)\n\s*isSimilarWordSortInteractiveTarget\(",
+            content,
+            re.DOTALL,
+        )
+        similar_copy_source = similar_copy_match.group(1) if similar_copy_match else ""
+        similar_copy_button_class = str(word_copy_contract.get("similarCardClass") or "")
+        similar_copy_button_markup = f'class="word-copy-btn {similar_copy_button_class}"'
+        similar_copy_button_immediately_after_word = bool(re.search(
+            r'<span class="similar-word-text"[^>]*>.*?</span>\s*'
+            + re.escape(f'<button type="button" {similar_copy_button_markup}'),
+            similar_copy_source,
+            re.DOTALL,
+        ))
+        similar_copy_structure = (
+            similar_copy_context_enabled
+            and bool(similar_copy_source)
+            and similar_copy_button_immediately_after_word
+            and all(token in similar_copy_source for token in (
+                similar_copy_button_markup,
+                'data-copy-word-id="${this.escapeHtml(String(w.id))}"',
+                'aria-label="复制相近词条"',
+                'title="复制词条"',
+                'onpointerdown="event.stopPropagation()"',
+                'ontouchstart="event.stopPropagation()"',
+                'onkeydown="event.stopPropagation()"',
+                'copyWordText(event, this.dataset.copyWordId, this)',
+            ))
+            and all(
+                re.search(
+                    rf"(?:getElementById|byId)\('{re.escape(host_id)}'\).{{0,500}}renderSimilarBlockHtml",
+                    content,
+                    re.DOTALL,
+                )
+                for host_id in word_copy_contract.get("similarCardSharedHosts", [])
+            )
+        )
+
         word_copy_structure = all(token in content for token in (
             'id="detailWordCopyBtn"',
             'class="word-copy-btn"',
@@ -3480,11 +3520,13 @@ class VocabAppTester:
             r'\.word-title-group\s*\{[^}]*gap:\s*6px;', content, re.DOTALL
         )) and bool(re.search(
             r'\.detail-title-group\s*\{[^}]*gap:\s*5px;', content, re.DOTALL
+        )) and bool(re.search(
+            r'\.similar-word-copy-btn\s*\{[^}]*align-self:\s*center;', content, re.DOTALL
         ))
         self.assert_true(
-            word_copy_structure and word_copy_behavior and word_copy_css,
-            f"[{lang_name}] 词条复制-列表与详情标题右侧紧凑按钮、兼容回退及成功反馈",
-            "列表或详情缺少镜像复制按钮、事件隔离、Clipboard/execCommand 回退、18px 小型样式、紧凑间距或原位成功反馈",
+            word_copy_structure and similar_copy_structure and word_copy_behavior and word_copy_css,
+            f"[{lang_name}] 词条复制-列表、详情及相近卡标题右侧紧凑按钮与事件隔离",
+            "列表、详情或相近卡缺少镜像复制按钮，或相近卡按钮未紧邻词条、未复用 word-only 复制、未隔离跳转/拖动/键盘事件",
         )
 
         # ---------------------------------------------------------------------
@@ -3972,9 +4014,19 @@ class VocabAppTester:
                   const app = window.app;
                   const originalExecCommand = document.execCommand;
                   const originalShowToast = app.showToast;
+                  const originalHandleSimilarWordCardClick = app.handleSimilarWordCardClick;
+                  const originalStartSimilarWordSort = app.startSimilarWordSort;
                   const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+                  const reviewHost = document.getElementById('cardBackSimilarBlock');
+                  const flashcard = document.getElementById('flashcard');
+                  const originalReviewHtml = reviewHost?.innerHTML || '';
+                  const originalReviewFlipped = flashcard?.classList.contains('is-flipped') === true;
                   let copiedText = '';
                   let lastToast = '';
+                  let similarCardClickCount = 0;
+                  let similarSortStartCount = 0;
+                  let detailSimilarButton = null;
+                  let reviewSimilarButton = null;
                   try {
                     Object.defineProperty(navigator, 'clipboard', {
                       configurable: true,
@@ -3986,10 +4038,21 @@ class VocabAppTester:
                       return command === 'copy';
                     };
                     app.showToast = message => { lastToast = String(message); };
+                    app.handleSimilarWordCardClick = function(...args) {
+                      similarCardClickCount += 1;
+                      return originalHandleSimilarWordCardClick.apply(app, args);
+                    };
+                    app.startSimilarWordSort = function(...args) {
+                      similarSortStartCount += 1;
+                      return originalStartSimilarWordSort.apply(app, args);
+                    };
                     app.renderWordList();
                     const listButton = document.querySelector('#wordList .word-card .word-copy-btn');
                     const listCard = listButton?.closest('.word-card');
                     const listWord = app.words.find(word => String(word.id) === String(listCard?.dataset.id));
+                    const similarWord = app.words.find(word =>
+                      word && String(word.id) !== String(listWord?.id) && String(word.word || '').trim()
+                    );
                     const detailWasClosed = !document.getElementById('detailModal')?.classList.contains('active');
                     listButton?.click();
                     await new Promise(resolve => setTimeout(resolve, 25));
@@ -4012,11 +4075,69 @@ class VocabAppTester:
                       && document.getElementById('detailModal')?.classList.contains('active')
                       && String(app.currentDetailWordId) === String(listWord.id)
                       && lastToast === `✅ 已复制：${listWord.word}`;
+
+                    copiedText = '';
+                    lastToast = '';
+                    const detailSimilarHost = document.getElementById('detailSimilarBlock');
+                    const originalDetailSimilarHtml = detailSimilarHost?.innerHTML || '';
+                    if (detailSimilarHost && listWord && similarWord) {
+                      detailSimilarHost.innerHTML = app.renderSimilarBlockHtml([similarWord], listWord);
+                    }
+                    detailSimilarButton = detailSimilarHost?.querySelector('.similar-word-copy-btn');
+                    const detailSimilarWordText = detailSimilarButton?.previousElementSibling;
+                    detailSimilarButton?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+                    detailSimilarButton?.click();
+                    await new Promise(resolve => setTimeout(resolve, 25));
+                    const detailSimilarResult = Boolean(detailSimilarButton && similarWord)
+                      && detailSimilarWordText?.classList.contains('similar-word-text') === true
+                      && detailSimilarWordText?.nextElementSibling === detailSimilarButton
+                      && String(detailSimilarButton.dataset.copyWordId) === String(similarWord.id)
+                      && copiedText === String(similarWord.word)
+                      && detailSimilarButton.textContent === '✓'
+                      && detailSimilarButton.classList.contains('copied')
+                      && document.getElementById('detailModal')?.classList.contains('active')
+                      && String(app.currentDetailWordId) === String(listWord.id)
+                      && lastToast === `✅ 已复制：${similarWord.word}`
+                      && similarCardClickCount === 0
+                      && similarSortStartCount === 0;
+                    if (detailSimilarHost) detailSimilarHost.innerHTML = originalDetailSimilarHtml;
                     app.closeDetailModal();
-                    done({listResult, detailResult});
+
+                    copiedText = '';
+                    lastToast = '';
+                    if (reviewHost && listWord && similarWord) {
+                      reviewHost.innerHTML = app.renderSimilarBlockHtml([similarWord], listWord);
+                    }
+                    if (flashcard) flashcard.classList.add('is-flipped');
+                    reviewSimilarButton = reviewHost?.querySelector('.similar-word-copy-btn');
+                    const reviewSimilarWordText = reviewSimilarButton?.previousElementSibling;
+                    reviewSimilarButton?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+                    reviewSimilarButton?.click();
+                    await new Promise(resolve => setTimeout(resolve, 25));
+                    const reviewSimilarResult = Boolean(reviewSimilarButton && similarWord)
+                      && reviewSimilarWordText?.classList.contains('similar-word-text') === true
+                      && reviewSimilarWordText?.nextElementSibling === reviewSimilarButton
+                      && String(reviewSimilarButton.dataset.copyWordId) === String(similarWord.id)
+                      && copiedText === String(similarWord.word)
+                      && reviewSimilarButton.textContent === '✓'
+                      && reviewSimilarButton.classList.contains('copied')
+                      && flashcard?.classList.contains('is-flipped') === true
+                      && !document.getElementById('detailModal')?.classList.contains('active')
+                      && lastToast === `✅ 已复制：${similarWord.word}`
+                      && similarCardClickCount === 0
+                      && similarSortStartCount === 0;
+                    done({listResult, detailResult, detailSimilarResult, reviewSimilarResult});
                   } catch (error) {
                     done({error: String(error && (error.stack || error.message) || error)});
                   } finally {
+                    [detailSimilarButton, reviewSimilarButton].forEach(button => {
+                      if (button?._copyFeedbackTimer) clearTimeout(button._copyFeedbackTimer);
+                    });
+                    app.closeDetailModal();
+                    if (reviewHost) reviewHost.innerHTML = originalReviewHtml;
+                    if (flashcard) flashcard.classList.toggle('is-flipped', originalReviewFlipped);
+                    app.handleSimilarWordCardClick = originalHandleSimilarWordCardClick;
+                    app.startSimilarWordSort = originalStartSimilarWordSort;
                     app.showToast = originalShowToast;
                     document.execCommand = originalExecCommand;
                     if (clipboardDescriptor) {
@@ -4028,9 +4149,15 @@ class VocabAppTester:
                 })();
             """)
             self.assert_true(
-                bool(word_copy_result and word_copy_result.get('listResult') and word_copy_result.get('detailResult')),
-                f"[{lang_name}] 浏览器词条复制-列表/详情复制原词、原位反馈且父级点击隔离",
-                f"复制按钮未复制纯词条、未显示勾号反馈，或误触发详情父级行为：{word_copy_result}",
+                bool(
+                    word_copy_result
+                    and not word_copy_result.get('error')
+                    and all(word_copy_result.get(key) for key in (
+                        'listResult', 'detailResult', 'detailSimilarResult', 'reviewSimilarResult'
+                    ))
+                ),
+                f"[{lang_name}] 浏览器词条复制-列表/详情/相近卡复制原词且父级跳转拖动完全隔离",
+                f"复制按钮未复制纯词条、未显示勾号反馈，或相近卡误触发详情跳转/拖动/翻面：{word_copy_result}",
             )
 
             search_all_status_result = driver.execute_script("""

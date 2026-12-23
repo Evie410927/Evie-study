@@ -1550,6 +1550,96 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
             if token not in delete_word_body:
                 fail(errors, f"{relative_path}: deleteWord 取消、失败或成功返回语义缺少 {token}")
 
+    word_copy_contract = contract["uiContracts"]["wordCopyControl"]
+    expected_copy_contexts = ["list-card-title", "detail-modal-title", "similar-word-card-title"]
+    if word_copy_contract.get("contexts") != expected_copy_contexts:
+        fail(errors, "质量契约：词条复制控件必须精确覆盖列表、详情和相近表达卡片标题")
+    if word_copy_contract.get("copiedValue") != "word-field-only":
+        fail(errors, "质量契约：复制控件只允许复制真实 word 字段")
+    copy_handler = str(word_copy_contract.get("sharedHandler") or "")
+    if copy_handler != "copyWordText":
+        fail(errors, "质量契约：三类复制控件必须共用 copyWordText 管线")
+    similar_copy_class = str(word_copy_contract.get("similarCardClass") or "")
+    if similar_copy_class != "similar-word-copy-btn":
+        fail(errors, "质量契约：相近表达复制按钮必须使用独立 similar-word-copy-btn 标记")
+    similar_copy_hosts = list(word_copy_contract.get("similarCardSharedHosts", []))
+    if similar_copy_hosts != ["detailSimilarBlock", "cardBackSimilarBlock"]:
+        fail(errors, "质量契约：相近表达复制按钮必须同时覆盖详情与复习背面宿主")
+
+    copy_method_match = re.search(
+        rf"async\s+{re.escape(copy_handler)}\(event, wordId = null, button = null\)\s*\{{(.*?)\n\s*openExcelExportModal\(",
+        content,
+        re.DOTALL,
+    )
+    copy_method_body = copy_method_match.group(1) if copy_method_match else ""
+    for token in (
+        "event.preventDefault();",
+        "event.stopPropagation();",
+        "const text = String(word?.word || '').trim();",
+        "navigator.clipboard.writeText(text)",
+        "document.createElement('textarea')",
+        "document.execCommand('copy')",
+        "button.textContent = '✓';",
+        "this.showToast(`✅ 已复制：${text}`)",
+    ):
+        if token not in copy_method_body:
+            fail(errors, f"{relative_path}: 共用复制管线缺少 word-only、事件隔离、兼容回退或反馈标记 {token}")
+
+    similar_copy_match = re.search(
+        r"renderSimilarBlockHtml\(similarWords, targetWord\)\s*\{(.*?)\n\s*isSimilarWordSortInteractiveTarget\(",
+        content,
+        re.DOTALL,
+    )
+    similar_copy_source = similar_copy_match.group(1) if similar_copy_match else ""
+    if not similar_copy_source:
+        fail(errors, f"{relative_path}: 无法定位相近表达卡片共享模板")
+    else:
+        copy_button_markup = f'class="word-copy-btn {similar_copy_class}"'
+        if not re.search(
+            r'<span class="similar-word-text"[^>]*>.*?</span>\s*'
+            + re.escape(f'<button type="button" {copy_button_markup}'),
+            similar_copy_source,
+            re.DOTALL,
+        ):
+            fail(errors, f"{relative_path}: 相近表达复制按钮必须紧邻位于词条文字右侧")
+        for token in (
+            copy_button_markup,
+            'data-copy-word-id="${this.escapeHtml(String(w.id))}"',
+            'aria-label="复制相近词条"',
+            'title="复制词条"',
+            'onpointerdown="event.stopPropagation()"',
+            'ontouchstart="event.stopPropagation()"',
+            'onkeydown="event.stopPropagation()"',
+            f'{copy_handler}(event, this.dataset.copyWordId, this)',
+        ):
+            if token not in similar_copy_source:
+                fail(errors, f"{relative_path}: 相近表达复制按钮缺少字段身份、无障碍或父级事件隔离标记 {token}")
+    for host_id in similar_copy_hosts:
+        if not re.search(
+            rf"(?:getElementById|byId)\('{re.escape(host_id)}'\).{{0,500}}renderSimilarBlockHtml",
+            content,
+            re.DOTALL,
+        ):
+            fail(errors, f"{relative_path}: #{host_id} 未使用包含复制按钮的相近表达共享模板")
+
+    word_copy_css_match = re.search(r"\.word-copy-btn\s*\{([^}}]*)\}", content, re.DOTALL)
+    word_copy_css = word_copy_css_match.group(1) if word_copy_css_match else ""
+    expected_copy_size = int(word_copy_contract.get("controlSizePx") or 0)
+    for css_token in (
+        f"flex: 0 0 {expected_copy_size}px;",
+        f"width: {expected_copy_size}px;",
+        f"height: {expected_copy_size}px;",
+    ):
+        if css_token not in word_copy_css:
+            fail(errors, f"{relative_path}: 复制按钮缺少契约规定的紧凑样式 {css_token}")
+    similar_copy_css_match = re.search(
+        rf"\.{re.escape(similar_copy_class)}\s*\{{([^}}]*)\}}",
+        content,
+        re.DOTALL,
+    )
+    if not similar_copy_css_match or "align-self: center;" not in similar_copy_css_match.group(1):
+        fail(errors, f"{relative_path}: 相近表达复制按钮缺少标题行居中对齐样式")
+
     pronunciation_contract = contract["uiContracts"]["inlinePronunciationNote"]
     if pronunciation_contract.get("emptyActivationPersistence") == "no-write-no-failure-feedback":
         start_note_match = re.search(

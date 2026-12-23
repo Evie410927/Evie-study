@@ -1997,6 +1997,9 @@ body::-webkit-scrollbar,
   overflow: hidden;
   white-space: nowrap;
 }
+.similar-word-copy-btn {
+  align-self: center;
+}
 .similar-word-header {
   display: flex;
   align-items: center;
@@ -10569,6 +10572,7 @@ class EnVocabApp {
           <div class="similar-word-header">
             <div class="similar-word-title">
               <span class="similar-word-text" style="font-size:15px; font-weight:700; color:var(--text-primary);">${this.escapeHtml(w.word)}</span>
+              <button type="button" class="word-copy-btn similar-word-copy-btn" data-copy-word-id="${this.escapeHtml(String(w.id))}" aria-label="复制相近词条" title="复制词条" onpointerdown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onkeydown="event.stopPropagation()" onclick="(window.app||window.vocabApp).copyWordText(event, this.dataset.copyWordId, this)">⧉</button>
               ${cleanReading ? `<span class="similar-word-reading" style="font-size:13px; color:var(--accent-secondary);">[${this.escapeHtml(cleanReading)}]</span>` : ''}
               ${cleanPronunciationNote ? `<span class="similar-word-pronunciation-note" title="${this.escapeHtml(cleanPronunciationNote)}">${this.escapeHtml(cleanPronunciationNote)}</span>` : ''}
             </div>
