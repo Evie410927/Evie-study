@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contractVersion": "2026-12-23.2",
+  "contractVersion": "2026-12-23.3",
   "authority": {
     "qualityContract": "config/quality-contract.json",
     "architecture": "docs/architecture.md",
@@ -316,7 +316,11 @@
       "confirmationRequiredBeforeMutation": true,
       "cancelBehavior": "no-data-storage-view-history-or-current-detail-id-change",
       "pendingBehavior": "disable-delete-button-set-aria-busy-and-ignore-repeat-until-durability-result",
-      "successBehavior": "without-reload-refresh-list-and-stats-show-single-success-then-close-detail-and-clear-history-and-current-detail-id",
+      "successBehavior": "without-reload-refresh-list-and-stats-show-single-success-then-return-nearest-valid-parent-or-close-root-detail",
+      "nestedSuccessBehavior": "pop-stale-history-until-nearest-existing-parent-rerender-parent-and-preserve-earlier-history",
+      "rootSuccessBehavior": "close-detail-and-clear-history-and-current-detail-id-when-no-valid-parent-remains",
+      "staleHistoryBehavior": "skip-missing-and-deleted-history-entries-before-returning-or-closing",
+      "contextChangedDuringPendingBehavior": "do-not-reopen-or-overwrite-a-different-current-detail-context",
       "failureBehavior": "after-both-layers-fail-rollback-words-deleted-records-and-pending-refresh-views-keep-detail-open-show-single-failure",
       "mirroredAcrossLanguages": true
     },

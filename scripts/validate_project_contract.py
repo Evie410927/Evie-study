@@ -1521,6 +1521,49 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         if token not in content:
             fail(errors, f"{relative_path}: 详情删除交互缺少实现标记 {token}")
 
+    expected_detail_delete_contract = {
+        "nestedSuccessBehavior": "pop-stale-history-until-nearest-existing-parent-rerender-parent-and-preserve-earlier-history",
+        "rootSuccessBehavior": "close-detail-and-clear-history-and-current-detail-id-when-no-valid-parent-remains",
+        "staleHistoryBehavior": "skip-missing-and-deleted-history-entries-before-returning-or-closing",
+        "contextChangedDuringPendingBehavior": "do-not-reopen-or-overwrite-a-different-current-detail-context",
+    }
+    for field, expected_value in expected_detail_delete_contract.items():
+        if detail_actions_contract.get(field) != expected_value:
+            fail(errors, f"质量契约：详情删除字段 {field} 必须为 {expected_value!r}")
+
+    go_back_match = re.search(
+        r"\n\s*goBackDetailModal\(\)\s*\{(.*?)\n\s*closeDetailModal\(",
+        content,
+        re.DOTALL,
+    )
+    go_back_body = go_back_match.group(1) if go_back_match else ""
+    for token in (
+        "if (!Array.isArray(this.detailModalHistory))",
+        "while (this.detailModalHistory.length > 0)",
+        "this.detailModalHistory.pop()",
+        "String(word.id) === String(prevWordId)",
+        "if (!previousWord) continue;",
+        "this.showDetailModal(previousWord.id, true);",
+        "return true;",
+        "return false;",
+    ):
+        if token not in go_back_body:
+            fail(errors, f"{relative_path}: 详情返回栈未实现陈旧历史跳过或最近有效上级返回 {token}")
+
+    detail_delete_match = re.search(
+        r"\n\s*deleteCurrentDetailWord\(\)\s*\{(.*?)\n\s*deleteWord\(id\)",
+        content,
+        re.DOTALL,
+    )
+    detail_delete_body = detail_delete_match.group(1) if detail_delete_match else ""
+    delete_failure_index = detail_delete_body.find("if (!deleted) return false;")
+    context_guard_index = detail_delete_body.find("if (String(this.currentDetailWordId || '') !== String(wordId)) return true;")
+    return_parent_index = detail_delete_body.find("if (!this.goBackDetailModal()) this.closeDetailModal();")
+    if min(delete_failure_index, context_guard_index, return_parent_index) < 0:
+        fail(errors, f"{relative_path}: 详情删除成功结算缺少失败保护、上下文变化保护或条件式上级返回")
+    elif not (delete_failure_index < context_guard_index < return_parent_index):
+        fail(errors, f"{relative_path}: 详情删除必须先拒绝失败，再保护已变化上下文，最后执行返回上级或关闭根详情")
+
     delete_word_match = re.search(
         r"\n\s*deleteWord\(id\)\s*\{(.*?)\n\s*getSearchFilteredWords\(",
         content,

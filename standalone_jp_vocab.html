@@ -14991,11 +14991,18 @@ class JpVocabApp {
   }
 
   goBackDetailModal() {
-    if (!this.detailModalHistory || this.detailModalHistory.length === 0) return;
-    const prevWordId = this.detailModalHistory.pop();
-    if (prevWordId) {
-      this.showDetailModal(prevWordId, true);
+    if (!Array.isArray(this.detailModalHistory)) {
+      this.detailModalHistory = [];
+      return false;
     }
+    while (this.detailModalHistory.length > 0) {
+      const prevWordId = this.detailModalHistory.pop();
+      const previousWord = this.words.find(word => word && String(word.id) === String(prevWordId));
+      if (!previousWord) continue;
+      this.showDetailModal(previousWord.id, true);
+      return true;
+    }
+    return false;
   }
 
   closeDetailModal() {
@@ -15223,7 +15230,8 @@ class JpVocabApp {
     const deletion = this.deleteWord(wordId);
     const finish = deleted => {
       if (!deleted) return false;
-      if (String(this.currentDetailWordId || '') === String(wordId)) this.closeDetailModal();
+      if (String(this.currentDetailWordId || '') !== String(wordId)) return true;
+      if (!this.goBackDetailModal()) this.closeDetailModal();
       return true;
     };
     if (!deletion || typeof deletion.then !== 'function') return finish(deletion);

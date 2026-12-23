@@ -1545,6 +1545,21 @@ class VocabAppTester:
         tombstone_index = delete_word_body.find('this.recordDeletedWord(target)')
         filter_index = delete_word_body.find('this.words = this.words.filter')
         persistence_index = delete_word_body.find('this.persistDirectWordMutationWithFallback(')
+        go_back_match = re.search(
+            r'\n\s*goBackDetailModal\(\)\s*\{(.*?)\n\s*closeDetailModal\(',
+            content,
+            re.DOTALL,
+        )
+        go_back_body = go_back_match.group(1) if go_back_match else ''
+        detail_delete_match = re.search(
+            r'\n\s*deleteCurrentDetailWord\(\)\s*\{(.*?)\n\s*deleteWord\(id\)',
+            content,
+            re.DOTALL,
+        )
+        detail_delete_body = detail_delete_match.group(1) if detail_delete_match else ''
+        delete_failure_index = detail_delete_body.find('if (!deleted) return false;')
+        context_guard_index = detail_delete_body.find("if (String(this.currentDetailWordId || '') !== String(wordId)) return true;")
+        return_parent_index = detail_delete_body.find('if (!this.goBackDetailModal()) this.closeDetailModal();')
         detail_delete_interaction = all(token in content for token in (
             "document.getElementById('detailDeleteBtn')?.addEventListener('click', (e) => {",
             'this.deleteCurrentDetailWord();',
@@ -1554,7 +1569,15 @@ class VocabAppTester:
             'if (!deletion || typeof deletion.then !== \'function\') return finish(deletion);',
             'const uiCompletion = Promise.resolve(deletion).then(finish);',
             'this._lastWordDeletionUiPromise = uiCompletion;',
-            'this.closeDetailModal();',
+        )) and all(token in go_back_body for token in (
+            'if (!Array.isArray(this.detailModalHistory))',
+            'while (this.detailModalHistory.length > 0)',
+            'this.detailModalHistory.pop()',
+            'String(word.id) === String(prevWordId)',
+            'if (!previousWord) continue;',
+            'this.showDetailModal(previousWord.id, true);',
+            'return true;',
+            'return false;',
         )) and all(token in delete_word_body for token in (
             'if (!confirm(',
             'if (!target) return false;',
@@ -1562,11 +1585,12 @@ class VocabAppTester:
             'if (!persisted) return false;',
             "this.showToast('🗑️ 已删除');",
             'const guardedPersistence = Promise.resolve(persistence).then(finish).finally(release);',
-        )) and confirmation_index >= 0 and confirmation_index < snapshot_index < tombstone_index < filter_index < persistence_index
+        )) and confirmation_index >= 0 and confirmation_index < snapshot_index < tombstone_index < filter_index < persistence_index \
+            and delete_failure_index >= 0 and delete_failure_index < context_guard_index < return_parent_index
         self.assert_true(
             detail_delete_interaction,
-            f"[{lang_name}] 详情删除-确认前零修改、兼容备用事务且仅耐久成功后关闭详情",
-            "详情删除未复用 currentDetailWordId→deleteWord、未等待异步耐久结果，或确认/快照发生在修改之后",
+            f"[{lang_name}] 详情删除-耐久成功后返回最近有效上级、根详情才关闭且不覆盖新上下文",
+            "详情删除未复用共享管线、未跳过陈旧历史、失败时提前弹栈，或成功后仍无条件关闭详情",
         )
 
         delete_durability_contract = self.quality_contract["uiContracts"]["cardActions"]
@@ -8728,12 +8752,37 @@ class VocabAppTester:
                 try {
                   if (!source) return result;
                   const fixtureId = `detail_delete_fixture_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+                  const ancestorId = `detail_delete_ancestor_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+                  const rootId = `detail_delete_root_${Date.now()}_${Math.random().toString(36).slice(2)}`;
                   const fixture = JSON.parse(JSON.stringify(source));
                   fixture.id = fixtureId;
                   fixture.word = `${String(source.word || 'fixture')} · detail delete fixture`;
                   fixture.createdAt = Date.now();
                   fixture.updatedAt = Date.now();
-                  app.words.push(fixture);
+                  fixture.manualSimilarWordIds = [String(source.id)];
+                  fixture.hiddenSimilarWordIds = (fixture.hiddenSimilarWordIds || []).map(String).filter(id => id !== String(source.id));
+                  const ancestorFixture = JSON.parse(JSON.stringify(source));
+                  ancestorFixture.id = ancestorId;
+                  ancestorFixture.word = `${String(source.word || 'fixture')} · detail ancestor fixture`;
+                  ancestorFixture.createdAt = Date.now();
+                  ancestorFixture.updatedAt = Date.now();
+                  ancestorFixture.manualSimilarWordIds = [String(source.id)];
+                  ancestorFixture.hiddenSimilarWordIds = (ancestorFixture.hiddenSimilarWordIds || []).map(String).filter(id => id !== String(source.id));
+                  const rootFixture = JSON.parse(JSON.stringify(source));
+                  rootFixture.id = rootId;
+                  rootFixture.word = `${String(source.word || 'fixture')} · detail root fixture`;
+                  rootFixture.createdAt = Date.now();
+                  rootFixture.updatedAt = Date.now();
+                  rootFixture.manualSimilarWordIds = [];
+                  rootFixture.hiddenSimilarWordIds = [];
+                  source.manualSimilarWordIds = [...new Set([
+                    ...(source.manualSimilarWordIds || []).map(String),
+                    String(ancestorFixture.id),
+                    String(fixture.id)
+                  ])];
+                  source.hiddenSimilarWordIds = (source.hiddenSimilarWordIds || []).map(String)
+                    .filter(id => id !== String(ancestorFixture.id) && id !== String(fixture.id));
+                  app.words.push(ancestorFixture, fixture, rootFixture);
                   app.saveData();
                   app.currentFilter = 'all';
                   app.subFilter = 'all';
@@ -8745,8 +8794,14 @@ class VocabAppTester:
                   const searchInput = document.getElementById('searchInput');
                   if (searchInput) searchInput.value = fixture.word;
                   app.renderWordList();
-                  app.showDetailModal(fixtureId, true);
-                  app.detailModalHistory = [String(source.id)];
+                  app.detailModalHistory = [];
+                  app.showDetailModal(ancestorFixture.id, true);
+                  document.querySelector(`#detailSimilarBlock [data-similar-word-id="${source.id}"]`)?.click();
+                  document.querySelector(`#detailSimilarBlock [data-similar-word-id="${fixture.id}"]`)?.click();
+                  const nestedNavigationBuilt = String(app.currentDetailWordId) === String(fixture.id)
+                    && JSON.stringify(app.detailModalHistory || []) === JSON.stringify([String(ancestorFixture.id), String(source.id)]);
+                  const staleHistoryId = `missing_parent_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+                  app.detailModalHistory.push(staleHistoryId);
 
                   const deleteButton = document.getElementById('detailDeleteBtn');
                   const speakButton = document.getElementById('detailSpeakBtn');
@@ -8803,17 +8858,39 @@ class VocabAppTester:
                     && !!pendingAfterDelete?.[fixtureId]
                     && !app.findWordCardById(fixtureId)
                     && Number(document.getElementById('count-all')?.textContent || 0) === allCountBeforeDelete - 1
+                    && modal?.classList.contains('active') === true
+                    && String(app.currentDetailWordId) === String(source.id)
+                    && Array.isArray(app.detailModalHistory)
+                    && JSON.stringify(app.detailModalHistory) === JSON.stringify([String(ancestorFixture.id)])
+                    && document.getElementById('detailWord')?.textContent === String(source.word || '')
+                    && !document.querySelector(`#detailSimilarBlock [data-similar-word-id="${fixtureId}"]`)
+                    && document.getElementById('detailBackBtn')?.style.display !== 'none'
+                    && (document.getElementById('toast')?.textContent || '').includes('已删除');
+
+                  app.detailModalHistory = [`missing_root_parent_${Date.now()}_${Math.random().toString(36).slice(2)}`];
+                  app.showDetailModal(rootFixture.id, true);
+                  const originalRootDeleteWord = app.deleteWord;
+                  let rootDeletion = false;
+                  try {
+                    app.deleteWord = id => String(id) === String(rootFixture.id);
+                    rootDeletion = app.deleteCurrentDetailWord();
+                  } finally {
+                    app.deleteWord = originalRootDeleteWord;
+                  }
+                  const rootDeletionClosed = rootDeletion === true
+                    && confirmCalls === 2
                     && modal?.classList.contains('active') === false
                     && app.currentDetailWordId === null
                     && Array.isArray(app.detailModalHistory)
-                    && app.detailModalHistory.length === 0
-                    && (document.getElementById('toast')?.textContent || '').includes('已删除');
+                    && app.detailModalHistory.length === 0;
                   result = {
                     setup:true,
                     compactLeftPlacement,
                     fixtureCardVisibleBeforeDelete,
+                    nestedNavigationBuilt,
                     cancelKeptEverything,
-                    confirmedDeletionComplete
+                    confirmedDeletionComplete,
+                    rootDeletionClosed
                   };
                 } finally {
                   window.confirm = originalConfirm;
@@ -8850,11 +8927,13 @@ class VocabAppTester:
                     and detail_delete_flow.get('setup')
                     and detail_delete_flow.get('compactLeftPlacement')
                     and detail_delete_flow.get('fixtureCardVisibleBeforeDelete')
+                    and detail_delete_flow.get('nestedNavigationBuilt')
                     and detail_delete_flow.get('cancelKeptEverything')
                     and detail_delete_flow.get('confirmedDeletionComplete')
+                    and detail_delete_flow.get('rootDeletionClosed')
                 ),
-                f"[{lang_name}] 浏览器详情删除-小按钮防误触、取消零副作用与确认删除完整",
-                f"详情删除布局、确认取消保护、墓碑/待上传持久化或关闭上下文不完整: {detail_delete_flow}",
+                f"[{lang_name}] 浏览器详情删除-嵌套返回有效上级并跳过陈旧历史、根详情才关闭",
+                f"详情删除布局、确认取消保护、嵌套返回/父详情刷新、墓碑持久化或根详情关闭不完整: {detail_delete_flow}",
             )
             detail_delete_durable_runtime = driver.execute_async_script("""
                 const done = arguments[arguments.length - 1];
@@ -8885,6 +8964,7 @@ class VocabAppTester:
                   };
                   const originalConfirm = window.confirm;
                   const originalQueueDurableSnapshot = app.queueDurableSnapshot;
+                  const originalDeleteWord = app.deleteWord;
                   const originalShowToast = app.showToast;
                   const storagePrototype = Object.getPrototypeOf(localStorage);
                   const originalSetItem = storagePrototype.setItem;
@@ -8932,6 +9012,30 @@ class VocabAppTester:
                       return originalShowToast.call(app, message);
                     };
 
+                    const contextFixture = await createFixture('context-change');
+                    let resolveControlledDeletion = null;
+                    app.deleteWord = () => new Promise(resolve => {
+                      resolveControlledDeletion = resolve;
+                    });
+                    const controlledDeletion = app.deleteCurrentDetailWord();
+                    app.detailModalHistory = [];
+                    app.showDetailModal(source.id, true);
+                    const switchedContextBeforeSettlement = {
+                      currentDetailWordId: String(app.currentDetailWordId || ''),
+                      history: JSON.stringify(app.detailModalHistory || []),
+                      modalActive: document.getElementById('detailModal')?.classList.contains('active') === true
+                    };
+                    resolveControlledDeletion(true);
+                    const controlledDeletionSaved = await Promise.resolve(controlledDeletion) === true;
+                    const contextChangedNotOverwritten = controlledDeletionSaved
+                      && switchedContextBeforeSettlement.currentDetailWordId === String(source.id)
+                      && switchedContextBeforeSettlement.history === '[]'
+                      && switchedContextBeforeSettlement.modalActive
+                      && String(app.currentDetailWordId || '') === String(source.id)
+                      && JSON.stringify(app.detailModalHistory || []) === '[]'
+                      && document.getElementById('detailModal')?.classList.contains('active') === true;
+                    app.deleteWord = originalDeleteWord;
+
                     const fallbackFixture = await createFixture('indexeddb-success');
                     const fallbackCountBefore = Number(document.getElementById('count-all')?.textContent || 0);
                     let fallbackConfirmCalls = 0;
@@ -8960,8 +9064,9 @@ class VocabAppTester:
                       && !!fallbackPendingRecord
                       && !app.findWordCardById(fallbackFixture.id)
                       && Number(document.getElementById('count-all')?.textContent || 0) === fallbackCountBefore - 1
-                      && !document.getElementById('detailModal')?.classList.contains('active')
-                      && app.currentDetailWordId === null
+                      && document.getElementById('detailModal')?.classList.contains('active') === true
+                      && String(app.currentDetailWordId) === String(source.id)
+                      && document.getElementById('detailWord')?.textContent === String(source.word || '')
                       && Array.isArray(app.detailModalHistory)
                       && app.detailModalHistory.length === 0;
                     const fallbackFeedbackExact = toastMessages.filter(message => message.includes('🗑️ 已删除')).length === 1
@@ -9015,6 +9120,7 @@ class VocabAppTester:
                       fallbackButtonLocked,
                       repeatBlocked,
                       pendingFeedbackVisible,
+                      contextChangedNotOverwritten,
                       fallbackSaved,
                       fallbackNoReloadResult,
                       fallbackFeedbackExact,
@@ -9030,6 +9136,7 @@ class VocabAppTester:
                     storagePrototype.setItem = originalSetItem;
                     window.confirm = originalConfirm;
                     app.queueDurableSnapshot = originalQueueDurableSnapshot;
+                    app.deleteWord = originalDeleteWord;
                     app.showToast = originalShowToast;
                     app._wordDeletionMutationInFlight = false;
                     app._lastWordDeletionMutationPromise = null;
