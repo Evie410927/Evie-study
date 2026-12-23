@@ -1933,8 +1933,65 @@ class VocabAppTester:
         ))
         self.assert_true(bidirectional_legacy_migration, f"[{lang_name}] 相近表达-已有单向人工关系一次性补齐反向关系且尊重单侧隐藏", "旧数据不会自动迁移为双向关系，或迁移会错误恢复用户已删除的反向卡片")
 
-        similar_word_search_scope = "[word.word, word.reading, word.meaning].some" in content and ".slice(0, 20)" in content
-        self.assert_true(similar_word_search_scope, f"[{lang_name}] 相近表达-添加搜索仅匹配当前词库的词条/读音/释义", "相近表达搜索未限制为当前 this.words，或错误纳入例句/标签/笔记字段")
+        similar_search_contract = self.quality_contract["dataContracts"]["similarWordSearch"]
+        expected_similar_fields = similar_search_contract[f"{lang_code}Fields"]
+        expected_similar_secondary = "enMeaning" if lang_code == "work" else None
+        expected_similar_profile_token = (
+            "this.SIMILAR_SEARCH_SECONDARY_FIELD = 'enMeaning';"
+            if expected_similar_secondary
+            else "this.SIMILAR_SEARCH_SECONDARY_FIELD = null;"
+        )
+        similar_values_match = re.search(
+            r"getSimilarWordSearchValues\(word\)\s*\{(.*?)\n\s*\}\n\s*\n\s*matchesSimilarWordSearch\(",
+            content,
+            re.S,
+        )
+        similar_matcher_match = re.search(
+            r"matchesSimilarWordSearch\(word, query\)\s*\{(.*?)\n\s*\}\n\s*\n\s*searchModalSimilarWordOptions\(",
+            content,
+            re.S,
+        )
+        modal_similar_match = re.search(
+            r"searchModalSimilarWordOptions\(input\)\s*\{(.*?)\n\s*\}\n\s*\n\s*addModalSimilarWord\(",
+            content,
+            re.S,
+        )
+        panel_similar_match = re.search(
+            r"searchSimilarWordOptions\(input, targetWordId\)\s*\{(.*?)\n\s*\}\n\s*\n\s*restoreSimilarWordResultsScroll\(",
+            content,
+            re.S,
+        )
+        similar_values_body = similar_values_match.group(1) if similar_values_match else ""
+        similar_matcher_body = similar_matcher_match.group(1) if similar_matcher_match else ""
+        similar_entry_bodies = [match.group(1) if match else "" for match in (modal_similar_match, panel_similar_match)]
+        excluded_similar_fields = similar_search_contract["excludedAuxiliaryFields"]
+        similar_word_search_scope = (
+            expected_similar_fields == ["word", "reading", "meaning"]
+            + ([expected_similar_secondary] if expected_similar_secondary else [])
+            and expected_similar_profile_token in content
+            and all(token in similar_values_body for token in (
+                "word?.word", "word?.reading", "word?.meaning",
+                "this.SIMILAR_SEARCH_SECONDARY_FIELD", "word?.[secondaryField]",
+            ))
+            and all(field not in similar_values_body for field in excluded_similar_fields)
+            and all(token in similar_matcher_body for token in (
+                "String(query || '').trim().toLowerCase()",
+                "this.getSimilarWordSearchValues(word).some",
+                "String(value || '').trim().toLowerCase().includes(normalizedQuery)",
+            ))
+            and all("this.matchesSimilarWordSearch(word, query)" in body for body in similar_entry_bodies)
+            and all(f".slice(0, {similar_search_contract['resultLimit']})" in body for body in similar_entry_bodies)
+            and all(
+                f"word.{field}" not in body and f"word?.{field}" not in body
+                for body in similar_entry_bodies
+                for field in excluded_similar_fields
+            )
+        )
+        self.assert_true(
+            similar_word_search_scope,
+            f"[{lang_name}] 相近表达-profile 字段 helper 同时服务编辑器、详情与复习搜索",
+            "相近表达搜索没有复用统一 helper、profile 第二释义不正确，或错误纳入例句/标签/备注/词性字段",
+        )
 
         similar_word_already_added_disabled = all(token in content for token in (
             '.similar-word-search-result:disabled',
@@ -10588,71 +10645,178 @@ class VocabAppTester:
                 f"例句纯文本粘贴或安全追加失败: {example_text_paste}",
             )
 
+            similar_search_profile = driver.execute_script("""
+                const languageCode = String(arguments[0]);
+                const configuredSecondaryField = String(arguments[1] || '');
+                const app = window.app;
+                const searchInput = document.getElementById('searchInput');
+                if (!app || !searchInput) return null;
+                const nonce = `${Date.now()}${Math.floor(Math.random() * 100000)}`;
+                const source = {
+                  id: `similar-search-source-${nonce}`,
+                  word: `검색기준어${nonce}`,
+                  reading: '',
+                  meaning: '候选搜索来源词',
+                  partOfSpeech: '名词',
+                  tags: [],
+                  examples: [],
+                  manualSimilarWordIds: [],
+                  hiddenSimilarWordIds: [],
+                  autoSimilarWordIds: [],
+                  mastered: false,
+                  rating: 0,
+                  createdAt: Date.now() + 1
+                };
+                const target = {
+                  id: `similar-search-target-${nonce}`,
+                  word: `검색후보어${nonce}`,
+                  reading: '',
+                  meaning: '普通候选释义',
+                  krMeaning: '',
+                  enMeaning: '',
+                  partOfSpeech: '',
+                  tags: [],
+                  examples: [],
+                  example: '',
+                  exampleTrans: '',
+                  userNote: '',
+                  pronunciationNote: '',
+                  manualSimilarWordIds: [],
+                  hiddenSimilarWordIds: [],
+                  autoSimilarWordIds: [],
+                  mastered: false,
+                  rating: 0,
+                  createdAt: Date.now() + 2
+                };
+                const originalWords = app.words;
+                const originalState = {
+                  currentFilter: app.currentFilter,
+                  subFilter: app.subFilter,
+                  searchQuery: app.searchQuery,
+                  searchMainFilterBeforeSearch: app.searchMainFilterBeforeSearch,
+                  searchPageBeforeSearch: app.searchPageBeforeSearch,
+                  selectedTags: Array.from(app.selectedTags || []),
+                  selectedPartOfSpeech: Array.from(app.selectedPartOfSpeech || []),
+                  ratingSort: app.ratingSort,
+                  currentPage: app.currentPage,
+                  inputValue: searchInput.value
+                };
+                const containsTarget = root => Array.from(root?.querySelectorAll('.similar-word-search-result strong') || [])
+                  .some(element => element.textContent === target.word);
+                const runPanelSearch = query => {
+                  const host = document.createElement('div');
+                  host.innerHTML = '<input><div class="similar-word-search-results"></div>';
+                  const input = host.querySelector('input');
+                  input.value = query;
+                  document.body.appendChild(host);
+                  app.searchSimilarWordOptions(input, source.id);
+                  const matched = containsTarget(host);
+                  host.remove();
+                  return matched;
+                };
+                try {
+                  app.words = [...originalWords, source, target];
+                  app.openWordModal(source);
+                  const modalInput = document.getElementById('modalSimilarSearchInput');
+                  if (!modalInput) return null;
+                  const runModalSearch = query => {
+                    modalInput.value = query;
+                    app.searchModalSimilarWordOptions(modalInput);
+                    return containsTarget(document.getElementById('modalSimilarSearchResults'));
+                  };
+
+                  const baseValue = `PrefixBaseMeaningNeedleXYZ${nonce}Suffix`;
+                  const baseQuery = `bAsEmEaNiNgNeEdLeXyZ${nonce}`;
+                  target.meaning = baseValue;
+                  const baseDetailMatched = runPanelSearch(baseQuery);
+                  const baseModalMatched = runModalSearch(baseQuery);
+                  target.meaning = '普通候选释义';
+
+                  const secondaryValue = `PrefixEnglishMeaningNeedleXYZ${nonce}Suffix`;
+                  const secondaryQuery = `eNgLiShMeAnInGnEeDlExYz${nonce}`;
+                  if (languageCode === 'work') target.enMeaning = secondaryValue;
+                  else if (languageCode === 'jp' || languageCode === 'en') target.krMeaning = secondaryValue;
+                  else {
+                    target.krMeaning = secondaryValue;
+                    target.enMeaning = secondaryValue;
+                  }
+                  const secondaryDetailMatched = runPanelSearch(secondaryQuery);
+                  const secondaryModalMatched = runModalSearch(secondaryQuery);
+                  const shouldMatchSimilarSecondary = languageCode === 'work';
+
+                  app.currentFilter = 'all';
+                  app.subFilter = 'all';
+                  app.selectedTags = new Set();
+                  app.selectedPartOfSpeech = new Set();
+                  app.ratingSort = 'createdDesc';
+                  app.currentPage = 1;
+                  app.searchQuery = secondaryQuery.toLowerCase();
+                  searchInput.value = secondaryQuery;
+                  const mainSecondaryMatched = app.getSearchFilteredWords()
+                    .some(word => String(word.id) === String(target.id));
+                  app.renderWordList();
+                  const mainSecondaryRendered = Boolean(document.querySelector(`#wordList .word-card[data-id="${target.id}"]`));
+                  const shouldMatchMainSecondary = languageCode !== 'kr';
+
+                  target.krMeaning = '';
+                  target.enMeaning = '';
+                  app.searchQuery = '';
+                  const auxiliaryFields = ['examples', 'example', 'exampleTrans', 'tags', 'userNote', 'pronunciationNote', 'partOfSpeech'];
+                  let detailAuxiliaryFieldsExcluded = true;
+                  let modalAuxiliaryFieldsExcluded = true;
+                  auxiliaryFields.forEach(field => {
+                    target.examples = [];
+                    target.example = '';
+                    target.exampleTrans = '';
+                    target.tags = [];
+                    target.userNote = '';
+                    target.pronunciationNote = '';
+                    target.partOfSpeech = '';
+                    const token = `Auxiliary${field}Needle${nonce}`;
+                    if (field === 'examples') target.examples = [{ example: token, trans: '' }];
+                    else if (field === 'tags') target.tags = [token];
+                    else target[field] = token;
+                    detailAuxiliaryFieldsExcluded = detailAuxiliaryFieldsExcluded && !runPanelSearch(token);
+                    modalAuxiliaryFieldsExcluded = modalAuxiliaryFieldsExcluded && !runModalSearch(token);
+                  });
+
+                  const expectedProfileSecondary = languageCode === 'work' ? 'enMeaning' : null;
+                  return {
+                    profileSecondaryFieldCorrect: app.SIMILAR_SEARCH_SECONDARY_FIELD === expectedProfileSecondary,
+                    configuredContractFieldCorrect: configuredSecondaryField === (languageCode === 'work' ? 'enMeaning' : (languageCode === 'jp' || languageCode === 'en' ? 'krMeaning' : '')),
+                    baseDetailMatched,
+                    baseModalMatched,
+                    detailSecondaryPolicyCorrect: secondaryDetailMatched === shouldMatchSimilarSecondary,
+                    modalSecondaryPolicyCorrect: secondaryModalMatched === shouldMatchSimilarSecondary,
+                    mainSecondaryPolicyCorrect: mainSecondaryMatched === shouldMatchMainSecondary,
+                    mainSecondaryRenderPolicyCorrect: mainSecondaryRendered === shouldMatchMainSecondary,
+                    detailAuxiliaryFieldsExcluded,
+                    modalAuxiliaryFieldsExcluded
+                  };
+                } finally {
+                  app.closeWordModal();
+                  app.words = originalWords;
+                  app.currentFilter = originalState.currentFilter;
+                  app.subFilter = originalState.subFilter;
+                  app.searchQuery = originalState.searchQuery;
+                  app.searchMainFilterBeforeSearch = originalState.searchMainFilterBeforeSearch;
+                  app.searchPageBeforeSearch = originalState.searchPageBeforeSearch;
+                  app.selectedTags = new Set(originalState.selectedTags);
+                  app.selectedPartOfSpeech = new Set(originalState.selectedPartOfSpeech);
+                  app.ratingSort = originalState.ratingSort;
+                  app.currentPage = originalState.currentPage;
+                  searchInput.value = originalState.inputValue;
+                  app.renderWordList();
+                  app.updateStats();
+                }
+            """, lang_code, secondary_field or '')
+            self.assert_true(
+                bool(similar_search_profile and all(value is True for value in similar_search_profile.values())),
+                f"[{lang_name}] 浏览器相近表达搜索-profile 第二释义、忽略大小写子串及辅助字段隔离",
+                f"相近表达候选搜索字段策略或两入口行为失败: {similar_search_profile}",
+            )
+
             if has_secondary_meaning:
-                secondary_meaning_search = driver.execute_script("""
-                    const secondaryField = arguments[0];
-                    const app = window.app;
-                    const searchInput = document.getElementById('searchInput');
-                    const target = app.words.find(item => item && String(item[secondaryField] || '').trim());
-                    const source = app.words.find(item => item && String(item.id) !== String(target?.id));
-                    if (!searchInput || !target || !source) return null;
-                    const originalState = {
-                      currentFilter: app.currentFilter,
-                      subFilter: app.subFilter,
-                      searchQuery: app.searchQuery,
-                      selectedTags: Array.from(app.selectedTags || []),
-                      currentPage: app.currentPage,
-                      inputValue: searchInput.value
-                    };
-                    const originalSecondaryMeaning = target[secondaryField];
-                    const query = `secondary-only-${Date.now()}`;
-                    target[secondaryField] = query;
-                    app.currentFilter = 'all';
-                    app.subFilter = 'all';
-                    app.selectedTags = new Set();
-                    searchInput.value = query;
-                    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-                    const filtered = app.getSearchFilteredWords();
-                    const dataMatched = filtered.some(item => String(item.id) === String(target.id));
-                    const queryStateSynced = app.searchQuery === query.toLowerCase();
-                    const renderedCard = Array.from(document.querySelectorAll('#wordList .word-card'))
-                      .find(card => String(card.dataset.id) === String(target.id));
-                    const cardRendered = !!renderedCard;
-
-                    const similarHost = document.createElement('div');
-                    similarHost.innerHTML = '<input><div class="similar-word-search-results"></div>';
-                    const similarInput = similarHost.querySelector('input');
-                    similarInput.value = query;
-                    document.body.appendChild(similarHost);
-                    app.searchSimilarWordOptions(similarInput, source.id);
-                    const detailSimilarExcluded = !Array.from(similarHost.querySelectorAll('.similar-word-search-result strong'))
-                      .some(element => element.textContent === target.word);
-                    similarHost.remove();
-
-                    app.openWordModal(source);
-                    const modalSimilarInput = document.getElementById('modalSimilarSearchInput');
-                    if (modalSimilarInput) modalSimilarInput.value = query;
-                    app.searchModalSimilarWordOptions(modalSimilarInput);
-                    const modalSimilarExcluded = !Array.from(document.querySelectorAll('#modalSimilarSearchResults .similar-word-search-result strong'))
-                      .some(element => element.textContent === target.word);
-                    app.closeWordModal();
-
-                    target[secondaryField] = originalSecondaryMeaning;
-                    app.currentFilter = originalState.currentFilter;
-                    app.subFilter = originalState.subFilter;
-                    app.searchQuery = originalState.searchQuery;
-                    app.selectedTags = new Set(originalState.selectedTags);
-                    app.currentPage = originalState.currentPage;
-                    searchInput.value = originalState.inputValue;
-                    app.renderWordList();
-                    return { queryStateSynced, dataMatched, cardRendered, detailSimilarExcluded, modalSimilarExcluded };
-                """, secondary_field)
-                self.assert_true(
-                    bool(secondary_meaning_search and all(secondary_meaning_search.values())),
-                    f"[{lang_name}专属] 浏览器搜索-profile 第二释义仅进入主搜索，不进入相近表达搜索",
-                    f"{lang_name}按{secondary_title}主搜索或相近表达字段隔离失败: {secondary_meaning_search}",
-                )
-
                 secondary_meaning_lifecycle = driver.execute_async_script("""
                     const secondaryField = arguments[0];
                     const secondaryInputId = arguments[1];

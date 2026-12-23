@@ -12,6 +12,7 @@
 - [ ] KR 应用
 - [ ] JP 应用
 - [ ] EN 应用
+- [ ] WORK 应用
 - [ ] 数据字段或缓存迁移
 - [ ] localStorage / IndexedDB
 - [ ] 云端 payload / RLS / 版本协议

@@ -1199,6 +1199,101 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         for field in expected_search_fields:
             if f"w.{field}" not in search_method:
                 fail(errors, f"{relative_path}: 主搜索缺少契约字段 {field}")
+
+    similar_search_contract = contract.get("dataContracts", {}).get("similarWordSearch", {})
+    expected_similar_fields = similar_search_contract.get(f"{language_code}Fields", [])
+    base_similar_fields = ["word", "reading", "meaning"]
+    expected_profile_secondary_field = "enMeaning" if language_code == "work" else None
+    if expected_similar_fields != (
+        base_similar_fields + ([expected_profile_secondary_field] if expected_profile_secondary_field else [])
+    ):
+        fail(errors, f"质量契约：{language_code} 相近词候选搜索字段不符合 profile 隔离规则")
+    if (
+        similar_search_contract.get("matching") != "trimmed-case-insensitive-substring"
+        or similar_search_contract.get("resultLimit") != 20
+        or similar_search_contract.get("contexts") != ["word-editor", "detail-modal", "review-back"]
+    ):
+        fail(errors, "质量契约：相近词候选搜索必须覆盖编辑器、详情与复习，并使用忽略大小写的 20 条子串匹配")
+    excluded_similar_fields = list(similar_search_contract.get("excludedAuxiliaryFields", []))
+    required_excluded_similar_fields = [
+        "examples",
+        "example",
+        "exampleTrans",
+        "tags",
+        "userNote",
+        "pronunciationNote",
+        "partOfSpeech",
+    ]
+    if excluded_similar_fields != required_excluded_similar_fields:
+        fail(errors, "质量契约：相近词候选搜索的辅助字段排除清单不完整或顺序漂移")
+
+    expected_secondary_assignment = (
+        "this.SIMILAR_SEARCH_SECONDARY_FIELD = 'enMeaning';"
+        if expected_profile_secondary_field
+        else "this.SIMILAR_SEARCH_SECONDARY_FIELD = null;"
+    )
+    if expected_secondary_assignment not in content:
+        fail(errors, f"{relative_path}: 相近词搜索第二释义 profile 配置不正确")
+
+    similar_values_match = re.search(
+        r"getSimilarWordSearchValues\(word\)\s*\{(.*?)\n\s*\}\n\s*\n\s*matchesSimilarWordSearch\(",
+        content,
+        re.DOTALL,
+    )
+    similar_matcher_match = re.search(
+        r"matchesSimilarWordSearch\(word, query\)\s*\{(.*?)\n\s*\}\n\s*\n\s*searchModalSimilarWordOptions\(",
+        content,
+        re.DOTALL,
+    )
+    modal_similar_search_match = re.search(
+        r"searchModalSimilarWordOptions\(input\)\s*\{(.*?)\n\s*\}\n\s*\n\s*addModalSimilarWord\(",
+        content,
+        re.DOTALL,
+    )
+    panel_similar_search_match = re.search(
+        r"searchSimilarWordOptions\(input, targetWordId\)\s*\{(.*?)\n\s*\}\n\s*\n\s*restoreSimilarWordResultsScroll\(",
+        content,
+        re.DOTALL,
+    )
+    if not all((similar_values_match, similar_matcher_match, modal_similar_search_match, panel_similar_search_match)):
+        fail(errors, f"{relative_path}: 无法定位相近词候选搜索的共享 helper 或两个调用入口")
+    else:
+        similar_values_body = similar_values_match.group(1)
+        similar_matcher_body = similar_matcher_match.group(1)
+        modal_similar_body = modal_similar_search_match.group(1)
+        panel_similar_body = panel_similar_search_match.group(1)
+        required_similar_value_tokens = (
+            "word?.word",
+            "word?.reading",
+            "word?.meaning",
+            "this.SIMILAR_SEARCH_SECONDARY_FIELD",
+            "word?.[secondaryField]",
+        )
+        for token in required_similar_value_tokens:
+            if token not in similar_values_body:
+                fail(errors, f"{relative_path}: 相近词搜索字段 helper 缺少 {token}")
+        for field in excluded_similar_fields:
+            if field in similar_values_body:
+                fail(errors, f"{relative_path}: 相近词搜索错误纳入辅助字段 {field}")
+        required_matcher_tokens = (
+            "String(query || '').trim().toLowerCase()",
+            "this.getSimilarWordSearchValues(word).some",
+            "String(value || '').trim().toLowerCase().includes(normalizedQuery)",
+        )
+        for token in required_matcher_tokens:
+            if token not in similar_matcher_body:
+                fail(errors, f"{relative_path}: 相近词搜索大小写无关子串匹配缺少 {token}")
+        for context_name, method_body in (
+            ("完整编辑器", modal_similar_body),
+            ("详情/复习", panel_similar_body),
+        ):
+            if "this.matchesSimilarWordSearch(word, query)" not in method_body:
+                fail(errors, f"{relative_path}: {context_name}没有复用相近词搜索共享 matcher")
+            if f".slice(0, {similar_search_contract.get('resultLimit')})" not in method_body:
+                fail(errors, f"{relative_path}: {context_name}相近词搜索未遵守结果上限")
+            for field in excluded_similar_fields:
+                if f"word.{field}" in method_body or f"word?.{field}" in method_body:
+                    fail(errors, f"{relative_path}: {context_name}错误直接搜索辅助字段 {field}")
     if resource_contract.get("localIsolation") == "filter-by-current-language":
         allowed_resource_languages = resource_contract.get("allowedLanguages", [])
         required_resource_language_tokens = (

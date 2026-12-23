@@ -913,6 +913,7 @@ def main() -> None:
         ("evie_jp_", "evie_work_"),
         ("createSupabaseSyncMethods('jp')", "createSupabaseSyncMethods('work')"),
         ("this.RESOURCE_LANGUAGE = 'jp';", "this.RESOURCE_LANGUAGE = 'work';"),
+        ("this.SIMILAR_SEARCH_SECONDARY_FIELD = null;", "this.SIMILAR_SEARCH_SECONDARY_FIELD = 'enMeaning';"),
         ("this.EXAMPLE_OCR_LANGUAGES = ['jpn', 'chi_sim'];", "this.EXAMPLE_OCR_LANGUAGES = ['kor', 'chi_sim'];"),
         ("utterance.lang = 'ja-JP';", "utterance.lang = 'ko-KR';"),
         ("'019fd11f-c603-7033-b9dd-807e1554c295'", "'work-supabase-only'"),
@@ -972,7 +973,8 @@ def main() -> None:
     source = source.replace("保存韩语单词", "保存韩语术语")
     source = source.replace("韩语单词 / 词组", "韩语 IT 术语 / 词组")
     source = source.replace("搜索韩语单词、发音、中文或英文释义...", "搜索韩语 IT 术语、发音、中文或英文释义...")
-    source = source.replace("搜索当前词库中的韩语表达", "搜索当前词库中的韩语术语")
+    source = source.replace("搜索当前词库中的韩语表达", "搜索韩语术语、读音、中文或英文释义")
+    source = source.replace("输入单词、读音或释义进行搜索", "输入单词、读音、中文或英文释义进行搜索")
     source = source.replace("发音 / 罗马音标注", "发音标注")
     source = source.replace("如：haeng-bok-ha-da（系统自动添加 [ ]）", "如：샤드（系统自动添加 [ ]）")
     source = source.replace("如：행복하다 / 설레다 / 응원하다", "如：샤드 / 스레드 피닝 / 헬스 체크")

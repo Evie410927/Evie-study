@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contractVersion": "2026-12-22.3",
+  "contractVersion": "2026-12-23.1",
   "authority": {
     "qualityContract": "config/quality-contract.json",
     "architecture": "docs/architecture.md",
@@ -824,6 +824,16 @@
       "jpFields": ["word", "reading", "meaning", "krMeaning"],
       "enFields": ["word", "reading", "meaning", "krMeaning"],
       "workFields": ["word", "reading", "meaning", "enMeaning"]
+    },
+    "similarWordSearch": {
+      "krFields": ["word", "reading", "meaning"],
+      "jpFields": ["word", "reading", "meaning"],
+      "enFields": ["word", "reading", "meaning"],
+      "workFields": ["word", "reading", "meaning", "enMeaning"],
+      "excludedAuxiliaryFields": ["examples", "example", "exampleTrans", "tags", "userNote", "pronunciationNote", "partOfSpeech"],
+      "matching": "trimmed-case-insensitive-substring",
+      "resultLimit": 20,
+      "contexts": ["word-editor", "detail-modal", "review-back"]
     }
   },
   "qualityGate": {

@@ -4323,8 +4323,8 @@ body::-webkit-scrollbar,
             <div class="modal-draft-similar-panel">
               <div class="similar-panel-heading"><span>🔗 搜索并添加</span></div>
               <div class="similar-word-picker active">
-                <input id="modalSimilarSearchInput" type="search" class="similar-word-search-input" placeholder="搜索当前词库中的韩语术语" autocomplete="off" onkeydown="if(event.key === 'Enter') event.preventDefault(); if(window.app) window.app.protectSimilarSearchBackspace(event, null, true);" onkeyup="if(window.app) window.app.protectSimilarSearchBackspace(event, null, true);" oninput="if(window.app) window.app.searchModalSimilarWordOptions(this)">
-                <div id="modalSimilarSearchResults" class="similar-word-search-results"><div class="similar-word-search-hint">输入单词、读音或释义进行搜索</div></div>
+                <input id="modalSimilarSearchInput" type="search" class="similar-word-search-input" placeholder="搜索韩语术语、读音、中文或英文释义" autocomplete="off" onkeydown="if(event.key === 'Enter') event.preventDefault(); if(window.app) window.app.protectSimilarSearchBackspace(event, null, true);" onkeyup="if(window.app) window.app.protectSimilarSearchBackspace(event, null, true);" oninput="if(window.app) window.app.searchModalSimilarWordOptions(this)">
+                <div id="modalSimilarSearchResults" class="similar-word-search-results"><div class="similar-word-search-hint">输入单词、读音、中文或英文释义进行搜索</div></div>
               </div>
               <div id="modalSelectedSimilarWords" class="modal-draft-selected-list"></div>
             </div>
@@ -6229,6 +6229,7 @@ class WorkVocabApp {
     this.RESOURCE_DELETION_STORE_NAME = 'deletions';
     this.RESOURCE_DB_VERSION = 3;
     this.RESOURCE_LANGUAGE = 'work';
+    this.SIMILAR_SEARCH_SECONDARY_FIELD = 'enMeaning';
     this.RESOURCE_LEGACY_LANGUAGE = 'jp';
     this.RESOURCE_STORAGE_BUCKET = 'vocab-resources';
     this.RESOURCE_MAX_FILE_SIZE = 50 * 1024 * 1024;
@@ -8941,17 +8942,32 @@ class WorkVocabApp {
     `).join('') : '<div class="similar-word-empty">尚未添加相近词汇</div>';
   }
 
+  getSimilarWordSearchValues(word) {
+    const values = [word?.word, word?.reading, word?.meaning];
+    const secondaryField = String(this.SIMILAR_SEARCH_SECONDARY_FIELD || '').trim();
+    if (secondaryField) values.push(word?.[secondaryField]);
+    return values;
+  }
+
+  matchesSimilarWordSearch(word, query) {
+    const normalizedQuery = String(query || '').trim().toLowerCase();
+    if (!word || !normalizedQuery) return false;
+    return this.getSimilarWordSearchValues(word).some(value =>
+      String(value || '').trim().toLowerCase().includes(normalizedQuery)
+    );
+  }
+
   searchModalSimilarWordOptions(input) {
     const results = document.getElementById('modalSimilarSearchResults');
     if (!input || !results) return;
     const query = String(input.value || '').trim().toLowerCase();
     if (!query) {
-      results.innerHTML = '<div class="similar-word-search-hint">输入单词、读音或释义进行搜索</div>';
+      results.innerHTML = '<div class="similar-word-search-hint">输入单词、读音、中文或英文释义进行搜索</div>';
       return;
     }
     const selectedIds = new Set((this.editingModalSimilarWordIds || []).map(String));
     const editingWordId = String(document.getElementById('wordId')?.value || '');
-    const matches = this.words.filter(word => word && String(word.id) !== editingWordId && [word.word, word.reading, word.meaning].some(value => String(value || '').toLowerCase().includes(query))).slice(0, 20);
+    const matches = this.words.filter(word => word && String(word.id) !== editingWordId && this.matchesSimilarWordSearch(word, query)).slice(0, 20);
     results.innerHTML = matches.length ? matches.map(word => {
       const isAdded = selectedIds.has(String(word.id));
       return `<button type="button" class="similar-word-search-result${isAdded ? ' is-added' : ''}" ${isAdded ? 'disabled aria-disabled="true"' : `onclick="event.stopPropagation(); (window.app||window.vocabApp).addModalSimilarWord('${this.escapeHtml(String(word.id))}')"`}>
@@ -10943,8 +10959,8 @@ class WorkVocabApp {
           <button type="button" class="similar-panel-add-btn" onclick="event.stopPropagation(); (window.app||window.vocabApp).toggleSimilarWordPicker(event, '${targetWord.id}')" aria-label="添加相近表达" title="从当前词库添加相近表达">+</button>
         </div>
         <div class="similar-word-picker" onclick="event.stopPropagation();">
-          <input type="search" class="similar-word-search-input" placeholder="搜索当前词库中的韩语术语" autocomplete="off" onkeydown="(window.app||window.vocabApp).protectSimilarSearchBackspace(event, '${targetWord.id}')" onkeyup="(window.app||window.vocabApp).protectSimilarSearchBackspace(event, '${targetWord.id}')" oninput="(window.app||window.vocabApp).searchSimilarWordOptions(this, '${targetWord.id}')">
-          <div class="similar-word-search-results"><div class="similar-word-search-hint">输入单词、读音或释义进行搜索</div></div>
+          <input type="search" class="similar-word-search-input" placeholder="搜索韩语术语、读音、中文或英文释义" autocomplete="off" onkeydown="(window.app||window.vocabApp).protectSimilarSearchBackspace(event, '${targetWord.id}')" onkeyup="(window.app||window.vocabApp).protectSimilarSearchBackspace(event, '${targetWord.id}')" oninput="(window.app||window.vocabApp).searchSimilarWordOptions(this, '${targetWord.id}')">
+          <div class="similar-word-search-results"><div class="similar-word-search-hint">输入单词、读音、中文或英文释义进行搜索</div></div>
         </div>
         <div class="similar-word-list" data-similar-target-id="${this.escapeHtml(String(targetWord.id))}">
           ${itemsHtml || '<div class="similar-word-empty">暂无相近表达，可点击右上角＋添加</div>'}
@@ -11291,12 +11307,12 @@ class WorkVocabApp {
     if (!results || !targetWord) return;
     const query = String(input.value || '').trim().toLowerCase();
     if (!query) {
-      results.innerHTML = '<div class="similar-word-search-hint">输入单词、读音或释义进行搜索</div>';
+      results.innerHTML = '<div class="similar-word-search-hint">输入单词、读音、中文或英文释义进行搜索</div>';
       return;
     }
     const matches = this.words.filter(word => {
       if (!word || String(word.id) === String(targetWordId)) return false;
-      return [word.word, word.reading, word.meaning].some(value => String(value || '').toLowerCase().includes(query));
+      return this.matchesSimilarWordSearch(word, query);
     }).slice(0, 20);
     const addedIds = new Set(this.getSimilarWords(targetWord, 3).map(word => String(word.id)));
     results.innerHTML = matches.length ? matches.map(word => {
