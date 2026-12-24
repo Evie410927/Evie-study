@@ -2284,6 +2284,13 @@ body::-webkit-scrollbar,
   box-sizing: border-box;
   text-align: left;
 }
+.user-note-row,
+.user-note-display,
+.user-note-text {
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
+}
 .user-note-display {
   display: flex;
   align-items: flex-start;
@@ -2304,6 +2311,7 @@ body::-webkit-scrollbar,
   line-height: 1.35;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  cursor: text;
 }
 .user-note-text::before { content: "【"; }
 .user-note-text::after { content: "】"; }
@@ -3941,14 +3949,14 @@ body::-webkit-scrollbar,
             <div class="example-section-heading">
               <label class="form-label">例句</label>
               <div class="example-image-actions">
-                <button id="exampleTextPasteBtn" type="button" class="example-text-paste-btn" aria-label="粘贴英中例句文本" title="支持两行成对或 Markdown 表格；英语原句与中文翻译可正反排列" onclick="(window.app||window.vocabApp).pasteExampleTextPairs()">📝 <span>粘贴文本</span></button>
+                <button id="exampleTextPasteBtn" type="button" class="example-text-paste-btn" aria-label="粘贴英中例句文本" title="支持两行、原句（中文翻译）或 Markdown 表格；两行格式可正反排列" onclick="(window.app||window.vocabApp).pasteExampleTextPairs()">📝 <span>粘贴文本</span></button>
                 <button id="exampleImageOcrBtn" type="button" class="example-image-ocr-btn" aria-label="粘贴并识别英中例句截图" title="粘贴识别：读取剪贴板图片；也可在弹窗内直接按 Ctrl+V" onclick="(window.app||window.vocabApp).pasteExampleOcrImages()">📋</button>
                 <button id="exampleImageFileBtn" type="button" class="example-image-file-btn" aria-label="从文件选择英中例句截图" title="从文件选择一张或多张截图" onclick="(window.app||window.vocabApp).selectExampleOcrImages()">🖼️</button>
                 <input id="exampleImageOcrInput" class="example-image-ocr-input" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" multiple onchange="(window.app||window.vocabApp).handleExampleOcrFiles(this)">
               </div>
             </div>
             <div id="exampleImagePasteZone" class="example-image-paste-zone" contenteditable="true" role="textbox" aria-label="在这里粘贴例句截图" aria-multiline="false" spellcheck="false" hidden>请按 Ctrl+V 粘贴截图；手机可长按此处选择“粘贴”</div>
-            <textarea id="exampleTextPasteInput" class="example-text-paste-input" rows="5" aria-label="在这里粘贴英语原句和中文翻译" placeholder="可按英语原句与中文翻译两行粘贴，也可粘贴“| 原句 → 翻译 |”Markdown 表格" hidden></textarea>
+            <textarea id="exampleTextPasteInput" class="example-text-paste-input" rows="5" aria-label="在这里粘贴英语原句和中文翻译" placeholder="支持两行、原句（中文翻译），或“| 原句 → 翻译 |”Markdown 表格" hidden></textarea>
             <div id="exampleImageOcrStatus" class="example-image-ocr-status" role="status" aria-live="polite"></div>
             <div id="examplePairsEditor" class="example-pairs-editor">
               <div class="example-pair-columns" aria-hidden="true"><span></span><span>英语原句</span><span>中文翻译</span><span></span></div>
@@ -6220,7 +6228,7 @@ class EnVocabApp {
     if (!note) return '';
     const safeId = this.escapeHtml(String(word.id));
     const safeContext = this.escapeHtml(String(context));
-    return `<div class="user-note-row" data-user-note-word-id="${safeId}" data-user-note-context="${safeContext}"><div class="user-note-display"><span class="user-note-text">${this.escapeHtml(note)}</span></div></div>`;
+    return `<div class="user-note-row" data-user-note-word-id="${safeId}" data-user-note-context="${safeContext}" onpointerdown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation()"><div class="user-note-display"><span class="user-note-text">${this.escapeHtml(note)}</span></div></div>`;
   }
 
   renderPronunciationNoteHtml(word) {
@@ -8845,6 +8853,29 @@ class EnVocabApp {
     return { found: true, ambiguous: values.some(part => !part), values };
   }
 
+  splitExampleTextPasteTerminalParenthesizedPair(value) {
+    const line = this.normalizeExampleTextPasteLine(value);
+    const wrappers = [
+      { open: '（', close: '）' },
+      { open: '(', close: ')' }
+    ];
+    for (const wrapper of wrappers) {
+      if (!line.endsWith(wrapper.close)) continue;
+      const closeIndex = line.length - wrapper.close.length;
+      const openIndex = line.lastIndexOf(wrapper.open, closeIndex - 1);
+      if (openIndex <= 0) continue;
+      const source = this.normalizeExampleTextPasteLine(line.slice(0, openIndex));
+      const translation = this.normalizeExampleTextPasteLine(line.slice(openIndex + wrapper.open.length, closeIndex));
+      const hasNestedParenthesis = ['（', '）', '(', ')'].some(mark => translation.includes(mark));
+      if (!source || !translation || hasNestedParenthesis) continue;
+      const pair = this.validateExampleTextPastePair(source, translation);
+      if (pair?.example === source && pair?.trans === translation) {
+        return { found: true, values: [source, translation] };
+      }
+    }
+    return { found: false, values: [] };
+  }
+
   validateExampleTextPastePair(first, second) {
     const left = this.normalizeExampleTextPasteLine(first);
     const right = this.normalizeExampleTextPasteLine(second);
@@ -8917,6 +8948,12 @@ class EnVocabApp {
           return [];
         }
         if (!appendValidatedPair(contentCells[0], contentCells[1], isUnsafeHeader)) return [];
+        continue;
+      }
+
+      const terminalParenthesized = this.splitExampleTextPasteTerminalParenthesizedPair(line);
+      if (terminalParenthesized.found) {
+        if (!flushPlainLines() || !appendValidatedPair(terminalParenthesized.values[0], terminalParenthesized.values[1])) return [];
         continue;
       }
 

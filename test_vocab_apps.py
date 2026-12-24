@@ -1080,11 +1080,19 @@ class VocabAppTester:
             'isExampleTextPasteTableSeparator(rawLine) {',
             'isExampleTextPasteStructuralNoise(value) {',
             'splitExampleTextPasteInlinePair(value) {',
+            'splitExampleTextPasteTerminalParenthesizedPair(value) {',
+            "{ open: '（', close: '）' }",
+            "{ open: '(', close: ')' }",
+            "const hasNestedParenthesis = ['（', '）', '(', ')'].some(mark => translation.includes(mark));",
+            'if (!source || !translation || hasNestedParenthesis) continue;',
+            'pair?.example === source && pair?.trans === translation',
             'validateExampleTextPastePair(first, second) {',
             'handleExampleTextPaste(rawText) {',
             'showExampleTextPasteInput(show = true) {',
             "event?.target?.id === 'exampleTextPasteInput'",
             "line.split('→')",
+            'const terminalParenthesized = this.splitExampleTextPasteTerminalParenthesizedPair(line);',
+            'appendValidatedPair(terminalParenthesized.values[0], terminalParenthesized.values[1])',
             "this.isExampleTextPasteTableSeparator(rawLines[index + 1] || '')",
             'contentCells.length !== 2',
             'pendingPlainLines.length % 2 !== 0',
@@ -2108,6 +2116,7 @@ class VocabAppTester:
             "if (!note) return '';",
             'class="user-note-display"',
             'class="user-note-text"',
+            'onpointerdown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation()"',
         ))
         self.assert_true(user_note_views, f"[{lang_name}] 自定义说明-仅有内容时在列表、详情、复习背面与相近词卡片展示", "自定义说明缺少某个视图渲染调用、非空判断或只读展示结构")
 
@@ -2541,6 +2550,7 @@ class VocabAppTester:
         )
 
         user_note_style = all(token in content for token in (
+            '.user-note-row,\n.user-note-display,\n.user-note-text {',
             '.user-note-display {',
             '.user-note-text {',
             '.user-note-text::before { content: "【"; }',
@@ -2552,8 +2562,29 @@ class VocabAppTester:
             'padding: 0;',
             'border: 0;',
             'font-size: 12px;',
+            'user-select: text;',
+            '-webkit-user-select: text;',
+            '-webkit-touch-callout: default;',
+            'cursor: text;',
         ))
         self.assert_true(user_note_style, f"[{lang_name}] 自定义说明-无背景中括号小字展示且空内容完全隐藏不占位", "自定义说明缺少紧凑纯文本样式，或详情/复习空插槽没有自适应隐藏")
+
+        user_note_renderer_match = re.search(
+            r"renderUserNoteHtml\(word, context = 'card'\)\s*\{(.*?)\n\s*renderPronunciationNoteHtml\(",
+            content,
+            re.S,
+        )
+        user_note_selection_contract = all(token in content for token in (
+            "renderUserNoteHtml(word, context = 'card')",
+            'onpointerdown="event.stopPropagation()"',
+            'ontouchstart="event.stopPropagation()"',
+            'onclick="event.stopPropagation()"',
+        )) and bool(user_note_renderer_match) and 'preventDefault' not in user_note_renderer_match.group(1)
+        self.assert_true(
+            user_note_selection_contract,
+            f"[{lang_name}] 自定义说明-四视图允许选择且隔离父卡片指针触屏点击",
+            "说明共享模板缺少 pointer/touch/click 冒泡隔离，或错误取消了浏览器默认文本选择",
+        )
 
         user_note_spacing_hierarchy = all(token in content for token in (
             'margin: 0 0 3px;',
@@ -10831,7 +10862,39 @@ class VocabAppTester:
                       && afterArrowColumn[11]?.example === arrowColumnSource
                       && afterArrowColumn[11]?.trans === arrowColumnTranslation;
 
-                    const beforeUnknownText = JSON.stringify(afterArrowColumn);
+                    const parenthesizedSource = isKr ? '그는 아픈 어머니를 지극정성으로 돌봤다.'
+                      : (isEn ? 'He devotedly cared for his sick mother.' : '彼は病気の母親を献身的に介護した。');
+                    const parenthesizedTranslation = '他无微不至地照顾生病的母亲。';
+                    const fullWidthParenthesizedHandled = app.handleExampleTextPaste(`${parenthesizedSource}（${parenthesizedTranslation}）`);
+                    const afterFullWidthParenthesized = readRows();
+                    const fullWidthParenthesizedPairExtracted = fullWidthParenthesizedHandled === true
+                      && afterFullWidthParenthesized.length === 13
+                      && afterFullWidthParenthesized[12]?.example === parenthesizedSource
+                      && afterFullWidthParenthesized[12]?.trans === parenthesizedTranslation
+                      && !/[（）]/.test(afterFullWidthParenthesized[12]?.trans || '');
+
+                    const internalParenthesisSource = isKr ? '그는 (어제도) 아픈 어머니를 돌봤다.'
+                      : (isEn ? 'He (again yesterday) cared for his sick mother.' : '彼は（昨日も）病気の母親を介護した。');
+                    const internalParenthesisTranslation = '他昨天也照顾了生病的母亲。';
+                    const halfWidthParenthesizedHandled = app.handleExampleTextPaste(`${internalParenthesisSource}(${internalParenthesisTranslation})`);
+                    const afterHalfWidthParenthesized = readRows();
+                    const halfWidthParenthesizedPairAndSourcePunctuationPreserved = halfWidthParenthesizedHandled === true
+                      && afterHalfWidthParenthesized.length === 14
+                      && afterHalfWidthParenthesized[13]?.example === internalParenthesisSource
+                      && afterHalfWidthParenthesized[13]?.trans === internalParenthesisTranslation;
+
+                    const beforeUnsafeParentheses = JSON.stringify(afterHalfWidthParenthesized);
+                    const unsafeParenthesesRejectedWithoutMutation = [
+                      `${parenthesizedSource}（${parenthesizedTranslation}（补充））`,
+                      `${parenthesizedSource}（${parenthesizedTranslation}(补充)）`,
+                      `${parenthesizedSource}(${parenthesizedTranslation}（补充）)`,
+                      `${parenthesizedSource}（${parenthesizedTranslation}`,
+                      `${parenthesizedSource}（${parenthesizedTranslation}）尾随文字`,
+                      `${parenthesizedTranslation}（${parenthesizedSource}）`
+                    ].every(value => app.handleExampleTextPaste(value) === false
+                      && JSON.stringify(readRows()) === beforeUnsafeParentheses);
+
+                    const beforeUnknownText = JSON.stringify(afterHalfWidthParenthesized);
                     const unknownTextRejectedAtomically = app.handleExampleTextPaste([
                       `| ${markdownSource} → ${markdownTranslation} |`,
                       '这是一行无法解释的额外说明'
@@ -10854,6 +10917,9 @@ class VocabAppTester:
                       markdownTableNoiseExtractedExactly,
                       markdownTwoCellAndHeaderHandled,
                       markdownArrowColumnHandled,
+                      fullWidthParenthesizedPairExtracted,
+                      halfWidthParenthesizedPairAndSourcePunctuationPreserved,
+                      unsafeParenthesesRejectedWithoutMutation,
                       unknownTextRejectedAtomically,
                       structureOnlyRejectedWithoutMutation,
                       statusReportsAppend
@@ -12126,6 +12192,90 @@ class VocabAppTester:
                   && verticalGap(similarMeaning, similarRow) <= 6
                   && (!similarExample || verticalGap(similarRow, similarExample) <= 6);
 
+                const inspectSelectableNote = (row, parent, expectedText) => {
+                  const text = row?.querySelector('.user-note-text');
+                  if (!row || !parent || !text) return { ok: false, missingNode: true };
+                  const style = getComputedStyle(text);
+                  const selection = window.getSelection();
+                  const range = document.createRange();
+                  selection.removeAllRanges();
+                  range.selectNodeContents(text);
+                  selection.addRange(range);
+                  const selectedText = selection.toString();
+                  const selectedExactly = selectedText === expectedText;
+                  const parentEvents = { pointerdown: 0, touchstart: 0, click: 0 };
+                  const listeners = {};
+                  Object.keys(parentEvents).forEach(type => {
+                    listeners[type] = () => { parentEvents[type] += 1; };
+                    parent.addEventListener(type, listeners[type]);
+                  });
+                  const pointerEvent = typeof PointerEvent === 'function'
+                    ? new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 401 })
+                    : new Event('pointerdown', { bubbles: true, cancelable: true });
+                  const defaultsPreserved = text.dispatchEvent(pointerEvent)
+                    && text.dispatchEvent(new Event('touchstart', { bubbles: true, cancelable: true }))
+                    && text.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+                  Object.keys(parentEvents).forEach(type => parent.removeEventListener(type, listeners[type]));
+                  selection.removeAllRanges();
+                  const ok = selectedExactly
+                    && style.userSelect === 'text'
+                    && style.webkitUserSelect === 'text'
+                    && defaultsPreserved
+                    && Object.values(parentEvents).every(count => count === 0);
+                  return {
+                    ok,
+                    selectedExactly,
+                    selectedText,
+                    expectedText,
+                    userSelect: style.userSelect,
+                    webkitUserSelect: style.webkitUserSelect,
+                    defaultsPreserved,
+                    parentEvents,
+                    rowConnected: row.isConnected,
+                    parentContainsRow: parent.contains(row)
+                  };
+                };
+                const verifySelectableNote = (row, parent, expectedText) => inspectSelectableNote(row, parent, expectedText).ok;
+                const currentListCard = Array.from(document.querySelectorAll('#wordList .word-card')).find(card => String(card.dataset.id) === String(sourceId));
+                const listSelectableWithoutParentAction = verifySelectableNote(
+                  currentListCard?.querySelector('.user-note-row'),
+                  currentListCard,
+                  '我的自定义说明'
+                );
+                const currentDetailRow = document.querySelector('#detailUserNote .user-note-row');
+                const detailSelectableWithoutParentAction = verifySelectableNote(
+                  currentDetailRow,
+                  document.querySelector('#detailModal .detail-sheet'),
+                  '我的自定义说明'
+                );
+                const flashcard = document.getElementById('flashcard');
+                const reviewView = document.getElementById('tab-review');
+                const reviewViewOriginallyActive = reviewView?.classList.contains('active');
+                const reviewOriginallyFlipped = flashcard?.classList.contains('is-flipped');
+                const reviewOriginalTransition = flashcard?.style.transition || '';
+                reviewView?.classList.add('active');
+                if (flashcard) flashcard.style.transition = 'none';
+                flashcard?.classList.add('is-flipped');
+                if (reviewView) void reviewView.offsetWidth;
+                const reviewFlipBeforeSelection = flashcard?.classList.contains('is-flipped');
+                const reviewSelectionDiagnostics = inspectSelectableNote(
+                  document.querySelector('#cardBackUserNote .user-note-row'),
+                  document.getElementById('flashcardScene'),
+                  '我的自定义说明'
+                );
+                const reviewSelectableWithoutFlip = reviewSelectionDiagnostics.ok
+                  && flashcard?.classList.contains('is-flipped') === reviewFlipBeforeSelection;
+                if (!reviewOriginallyFlipped) flashcard?.classList.remove('is-flipped');
+                if (flashcard) flashcard.style.transition = reviewOriginalTransition;
+                if (!reviewViewOriginallyActive) reviewView?.classList.remove('active');
+                const detailIdBeforeSimilarSelection = String(app.currentDetailWordId || '');
+                const similarSelectableWithoutNavigationOrSort = verifySelectableNote(
+                  similarRow,
+                  similarChip,
+                  '相近词自定义说明'
+                ) && String(app.currentDetailWordId || '') === detailIdBeforeSimilarSelection
+                  && !app._similarWordSortState;
+
                 app.openWordModal(app.words.find(word => String(word.id) === String(sourceId)));
                 const clearSourceInput = document.getElementById('inputUserNote');
                 const existingNotePreloaded = clearSourceInput?.value === '我的自定义说明';
@@ -12163,7 +12313,10 @@ class VocabAppTester:
                   listDisplayed, detailDisplayed, reviewDisplayed, similarDisplayed,
                   existingNotePreloaded, sourceCleared, clearedDetailCollapsed, clearedSimilarCollapsed,
                   listComfortableSpacing, listFooterCompact, detailCompact, reviewCompact, similarCompact,
-                  listColorMatchesMeaning, similarColorMatchesMeaning
+                  listColorMatchesMeaning, similarColorMatchesMeaning,
+                  listSelectableWithoutParentAction, detailSelectableWithoutParentAction,
+                  reviewSelectableWithoutFlip, similarSelectableWithoutNavigationOrSort,
+                  reviewSelectionDiagnostics
                 };
             """)
             self.assert_true(
@@ -12182,6 +12335,17 @@ class VocabAppTester:
                 bool(user_note_lifecycle and all(user_note_lifecycle.get(key) for key in note_color_keys)),
                 f"[{lang_name}] 浏览器自定义说明-实际文字颜色与中文释义灰色完全一致",
                 f"自定义说明与中文释义的计算后颜色不一致: {user_note_lifecycle}",
+            )
+            note_selection_keys = (
+                'listSelectableWithoutParentAction',
+                'detailSelectableWithoutParentAction',
+                'reviewSelectableWithoutFlip',
+                'similarSelectableWithoutNavigationOrSort',
+            )
+            self.assert_true(
+                bool(user_note_lifecycle and all(user_note_lifecycle.get(key) for key in note_selection_keys)),
+                f"[{lang_name}] 浏览器自定义说明-四视图正文可选择且不触发父卡片动作",
+                f"说明文本选择、默认浏览器行为或父级详情/翻卡/排序隔离失败: {user_note_lifecycle}",
             )
 
             pronunciation_note_crud = driver.execute_script("""

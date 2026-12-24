@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contractVersion": "2026-12-23.3",
+  "contractVersion": "2026-12-24.1",
   "authority": {
     "qualityContract": "config/quality-contract.json",
     "architecture": "docs/architecture.md",
@@ -32,7 +32,8 @@
       "docs/decisions/ADR-025-work-it-vocabulary-app.md",
       "docs/decisions/ADR-026-work-spreadsheet-seed-import.md",
       "docs/decisions/ADR-027-work-all-fields-optional.md",
-      "docs/decisions/ADR-028-detail-modal-delete-action.md"
+      "docs/decisions/ADR-028-detail-modal-delete-action.md",
+      "docs/decisions/ADR-029-user-note-text-selection.md"
     ]
   },
   "mirroredApps": [
@@ -349,6 +350,26 @@
       "failureFeedback": "toast",
       "mirroredAcrossLanguages": true
     },
+    "userNoteTextSelection": {
+      "field": "userNote",
+      "contexts": [
+        "list-card",
+        "detail-modal",
+        "review-card",
+        "similar-word-card"
+      ],
+      "selection": "mouse-drag-and-touch-text-selection",
+      "css": "scoped-user-select-text-with-webkit-selection-and-callout",
+      "eventIsolation": [
+        "pointerdown",
+        "touchstart",
+        "click"
+      ],
+      "parentInteractionIsolation": "must-not-open-or-navigate-detail-flip-review-card-or-start-similar-word-reorder",
+      "decorativeBrackets": "visual-pseudo-elements-not-persisted-into-userNote",
+      "storageMutation": false,
+      "mirroredAcrossLanguages": true
+    },
     "inlinePronunciationNote": {
       "field": "pronunciationNote",
       "independentFrom": "userNote",
@@ -503,13 +524,15 @@
       "clipboardButtonPresentation": "icon-only-30px-square-matching-file-button-footprint",
       "textClipboardApi": "navigator.clipboard.readText-on-user-gesture",
       "textClipboardFallback": "focus-page-textarea-for-ctrl-v-or-mobile-long-press",
-      "textPairFormat": "plain-two-effective-lines-or-markdown-table-two-content-cells-or-one-content-cell-with-single-right-arrow-in-either-source-chinese-order",
-      "textMarkupNormalization": ["blank-lines", "markdown-hard-break-backslash", "html-whitespace-entities", "markdown-table-boundaries-and-separators", "standalone-backslash", "standalone-arrow", "known-leading-list-marker-followed-by-whitespace", "whole-line-balanced-markdown-strong-emphasis"],
+      "textPairFormat": "plain-two-effective-lines-or-markdown-table-two-content-cells-or-one-content-cell-with-single-right-arrow-in-either-source-chinese-order-or-one-source-line-with-one-terminal-parenthesized-chinese-translation",
+      "textMarkupNormalization": ["blank-lines", "markdown-hard-break-backslash", "html-whitespace-entities", "markdown-table-boundaries-and-separators", "standalone-backslash", "standalone-arrow", "known-leading-list-marker-followed-by-whitespace", "whole-line-balanced-markdown-strong-emphasis", "validated-terminal-parenthesized-translation-wrapper"],
       "textLeadingListMarkers": ["-", "+", "*", "•", "◦", "▪", "▫", "‣", "⁃"],
       "textLeadingListMarkerPolicy": "strip-at-most-one-trimmed-line-start-marker-only-when-followed-by-whitespace",
       "textWholeLineStrongEmphasisWrappers": ["**"],
       "textWholeLineStrongEmphasisPolicy": "unwrap-only-balanced-matching-wrapper-covering-the-entire-non-empty-line",
-      "textDecorationSafety": "preserve-negative-values-no-space-prefixed-forms-double-underscore-identifiers-quotes-parentheses-inline-or-unbalanced-markup-and-unknown-symbols",
+      "textDecorationSafety": "preserve-negative-values-no-space-prefixed-forms-double-underscore-identifiers-quotes-nonterminal-or-unvalidated-parentheses-inline-or-unbalanced-markup-and-unknown-symbols",
+      "textTerminalParenthesizedPair": "source-followed-by-one-terminal-full-width-or-ascii-parenthesized-chinese-translation-on-the-same-line",
+      "textTerminalParenthesisPolicy": "strip-only-the-single-outer-terminal-wrapper-after-source-and-inner-text-form-exactly-one-script-valid-pair-and-preserve-all-other-parentheses",
       "textMarkupExtraction": "preserve-validated-data-row-even-before-table-separator-ignore-only-unsafe-adjacent-header-and-reject-ambiguous-content-columns",
       "textPairOrientation": "accept-exactly-one-script-valid-orientation-per-pair-and-normalize-to-source-plus-chinese",
       "textPairValidation": "reject-the-entire-paste-before-draft-mutation-when-effective-plain-lines-are-unpaired-or-any-plain-or-markdown-pair-has-zero-or-multiple-script-valid-orientations",

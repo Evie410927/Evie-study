@@ -861,8 +861,8 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         fail(errors, f"{relative_path}: 缺少例句纯文本后备输入区 #{ocr_contract['textPasteInputId']}")
     if ocr_contract.get("textClipboardApi") != "navigator.clipboard.readText-on-user-gesture":
         fail(errors, "例句纯文本入口必须在用户手势中优先读取剪贴板文字")
-    if ocr_contract.get("textPairFormat") != "plain-two-effective-lines-or-markdown-table-two-content-cells-or-one-content-cell-with-single-right-arrow-in-either-source-chinese-order":
-        fail(errors, "例句纯文本必须兼容普通两行与 Markdown 表格的双向原句/中文配对")
+    if ocr_contract.get("textPairFormat") != "plain-two-effective-lines-or-markdown-table-two-content-cells-or-one-content-cell-with-single-right-arrow-in-either-source-chinese-order-or-one-source-line-with-one-terminal-parenthesized-chinese-translation":
+        fail(errors, "例句纯文本必须兼容普通两行、Markdown 表格和行尾括号译文配对")
     if ocr_contract.get("textMarkupNormalization") != [
         "blank-lines",
         "markdown-hard-break-backslash",
@@ -872,6 +872,7 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "standalone-arrow",
         "known-leading-list-marker-followed-by-whitespace",
         "whole-line-balanced-markdown-strong-emphasis",
+        "validated-terminal-parenthesized-translation-wrapper",
     ]:
         fail(errors, "例句纯文本 Markdown 归一化必须只清理契约允许的结构噪声")
     if ocr_contract.get("textLeadingListMarkers") != ["-", "+", "*", "•", "◦", "▪", "▫", "‣", "⁃"]:
@@ -882,8 +883,12 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         fail(errors, "例句纯文本只允许解包完整整行的双星号 Markdown 强强调，不得改写双下划线标识符")
     if ocr_contract.get("textWholeLineStrongEmphasisPolicy") != "unwrap-only-balanced-matching-wrapper-covering-the-entire-non-empty-line":
         fail(errors, "例句纯文本强强调解包必须要求首尾平衡、覆盖整行且内部非空")
-    if ocr_contract.get("textDecorationSafety") != "preserve-negative-values-no-space-prefixed-forms-double-underscore-identifiers-quotes-parentheses-inline-or-unbalanced-markup-and-unknown-symbols":
-        fail(errors, "例句纯文本必须保留负值、无空格前缀、双下划线标识符、正常标点和未知符号")
+    if ocr_contract.get("textDecorationSafety") != "preserve-negative-values-no-space-prefixed-forms-double-underscore-identifiers-quotes-nonterminal-or-unvalidated-parentheses-inline-or-unbalanced-markup-and-unknown-symbols":
+        fail(errors, "例句纯文本必须保留负值、无空格前缀、双下划线标识符、未验证括号、正常标点和未知符号")
+    if ocr_contract.get("textTerminalParenthesizedPair") != "source-followed-by-one-terminal-full-width-or-ascii-parenthesized-chinese-translation-on-the-same-line":
+        fail(errors, "例句纯文本必须声明原句后行尾全角或半角括号中文译文格式")
+    if ocr_contract.get("textTerminalParenthesisPolicy") != "strip-only-the-single-outer-terminal-wrapper-after-source-and-inner-text-form-exactly-one-script-valid-pair-and-preserve-all-other-parentheses":
+        fail(errors, "例句纯文本只能在唯一安全配对后移除单层行尾结构括号")
     if ocr_contract.get("textMarkupExtraction") != "preserve-validated-data-row-even-before-table-separator-ignore-only-unsafe-adjacent-header-and-reject-ambiguous-content-columns":
         fail(errors, "例句纯文本表格提取必须保留可验证的数据首行并拒绝不明确内容列")
     if ocr_contract.get("textPairOrientation") != "accept-exactly-one-script-valid-orientation-per-pair-and-normalize-to-source-plus-chinese":
@@ -923,6 +928,15 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         "isExampleTextPasteTableSeparator(rawLine)",
         "isExampleTextPasteStructuralNoise(value)",
         "splitExampleTextPasteInlinePair(value)",
+        "splitExampleTextPasteTerminalParenthesizedPair(value)",
+        "const wrappers = [",
+        "{ open: '（', close: '）' }",
+        "{ open: '(', close: ')' }",
+        "const hasNestedParenthesis = ['（', '）', '(', ')'].some(mark => translation.includes(mark));",
+        "if (!source || !translation || hasNestedParenthesis) continue;",
+        "pair?.example === source && pair?.trans === translation",
+        "const terminalParenthesized = this.splitExampleTextPasteTerminalParenthesizedPair(line);",
+        "appendValidatedPair(terminalParenthesized.values[0], terminalParenthesized.values[1])",
         "validateExampleTextPastePair(first, second)",
         "handleExampleTextPaste(rawText)",
         "showExampleTextPasteInput(show = true)",
@@ -1682,6 +1696,43 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
     )
     if not similar_copy_css_match or "align-self: center;" not in similar_copy_css_match.group(1):
         fail(errors, f"{relative_path}: 相近表达复制按钮缺少标题行居中对齐样式")
+
+    user_note_selection_contract = contract["uiContracts"]["userNoteTextSelection"]
+    expected_user_note_contexts = ["list-card", "detail-modal", "review-card", "similar-word-card"]
+    if user_note_selection_contract.get("contexts") != expected_user_note_contexts:
+        fail(errors, "质量契约：只读说明文本选择必须覆盖列表、详情、复习和相近表达")
+    if user_note_selection_contract.get("eventIsolation") != ["pointerdown", "touchstart", "click"]:
+        fail(errors, "质量契约：说明选区必须隔离指针、触屏和点击冒泡")
+    if user_note_selection_contract.get("storageMutation") is not False:
+        fail(errors, "质量契约：选择只读说明不得写入词库或存储")
+    user_note_selection_css_match = re.search(
+        r"\.user-note-row,\s*\.user-note-display,\s*\.user-note-text\s*\{([^}]*)\}",
+        content,
+        re.DOTALL,
+    )
+    user_note_selection_css = user_note_selection_css_match.group(1) if user_note_selection_css_match else ""
+    for css_token in ("user-select: text;", "-webkit-user-select: text;", "-webkit-touch-callout: default;"):
+        if css_token not in user_note_selection_css:
+            fail(errors, f"{relative_path}: 说明文本选择作用域缺少 {css_token}")
+    user_note_text_css_blocks = re.findall(r"\.user-note-text\s*\{([^}]*)\}", content, re.DOTALL)
+    if not any("cursor: text;" in block for block in user_note_text_css_blocks):
+        fail(errors, f"{relative_path}: 说明正文缺少文本选择光标")
+    user_note_renderer_match = re.search(
+        r"renderUserNoteHtml\(word, context = 'card'\)\s*\{(.*?)\n\s*renderPronunciationNoteHtml\(",
+        content,
+        re.DOTALL,
+    )
+    user_note_renderer = user_note_renderer_match.group(1) if user_note_renderer_match else ""
+    for token in (
+        'class="user-note-row"',
+        'onpointerdown="event.stopPropagation()"',
+        'ontouchstart="event.stopPropagation()"',
+        'onclick="event.stopPropagation()"',
+    ):
+        if token not in user_note_renderer:
+            fail(errors, f"{relative_path}: 说明共享模板缺少选区父手势隔离标记 {token}")
+    if "preventDefault" in user_note_renderer:
+        fail(errors, f"{relative_path}: 说明共享模板不得取消浏览器默认文本选择")
 
     pronunciation_contract = contract["uiContracts"]["inlinePronunciationNote"]
     if pronunciation_contract.get("emptyActivationPersistence") == "no-write-no-failure-feedback":
