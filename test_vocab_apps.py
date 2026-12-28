@@ -712,17 +712,38 @@ class VocabAppTester:
             "搜索没有保存来源状态/页码、首次切换全部、清空恢复，或手动 Label 优先逻辑不完整",
         )
 
-        precise_search_scope = ('matchWord' in content and 'matchMeaning' in content) and not ('matchExample' in content or 'matchExampleTrans' in content or 'matchExamplesArray' in content)
-        self.assert_true(precise_search_scope, f"[{lang_name}] 搜索-核心字段精确匹配(单词/读音/释义，隔离例句与标签)", "searchQuery 过滤中混入了例句或标签等非核心字段的匹配")
-
         expected_main_search_fields = ['word', 'reading', 'meaning'] + ([secondary_field] if secondary_field else [])
-        case_insensitive_main_search = "const q = String(this.searchQuery || '').toLowerCase();" in content and all(
-            f"w.{field}.toLowerCase().includes(q)" in content for field in expected_main_search_fields
-        )
+        main_search_scope_and_case = all(
+            f"this.normalizeMainSearchText(word.{field}).includes(q)" in content for field in expected_main_search_fields
+        ) and all(token in content for token in (
+            "this.getParsedExamples(word).findIndex",
+            "this.normalizeMainSearchText(pair?.example).includes(q)",
+            "this.normalizeMainSearchText(pair?.trans).includes(q)",
+        )) and all(f"word.{field}" not in content[content.index('getMainSearchMatch(word'):content.index('sortWordsBySearchPriority(items)')] for field in (
+            'tags', 'userNote', 'pronunciationNote', 'partOfSpeech'
+        ))
         self.assert_true(
-            case_insensitive_main_search,
-            f"[{lang_name}] 搜索-查询与全部 profile 字段统一转小写且不区分大小写",
-            "主搜索只转换了候选字段或遗漏 profile 第二释义，大小写不同会漏掉结果",
+            main_search_scope_and_case,
+            f"[{lang_name}] 搜索-profile 字段与全部例句忽略大小写且隔离辅助字段",
+            "主搜索遗漏 profile 第二释义/例句，或错误纳入 Tag、说明、发音备注、词性",
+        )
+
+        ranked_highlighted_main_search = all(token in content for token in (
+            "return { rank: 0, field: 'word', exampleIndex: -1 };",
+            "return { rank: 1, field: 'reading', exampleIndex: -1 };",
+            "return { rank: 2, field: 'meaning', exampleIndex: -1 };",
+            "return exampleIndex >= 0 ? { rank: 3, field: 'example', exampleIndex } : null;",
+            "|| left.index - right.index",
+            "filtered = this.sortWordsBySearchPriority(filtered);",
+            "searchMatch?.rank === 3",
+            "parsedExamples[searchMatch.exampleIndex]",
+            '<mark class="search-match-highlight">',
+            "this.escapeHtml(text.slice(matchIndex, matchIndex + query.length))",
+        ))
+        self.assert_true(
+            ranked_highlighted_main_search,
+            f"[{lang_name}] 搜索-词条读音释义例句优先级、命中例句预览与安全高亮",
+            "主搜索缺少稳定优先级、后续命中例句预览或转义后的 mark 高亮",
         )
 
         composition_end_binding = 'compositionend' in content
@@ -1246,7 +1267,7 @@ class VocabAppTester:
         )
 
         taxonomy_views = all(token in content for token in (
-            '<div class="word-meaning">${this.renderPartOfSpeechLabel(w)}${this.escapeHtml(w.meaning)}</div>',
+            '<div class="word-meaning">${this.renderPartOfSpeechLabel(w)}${this.highlightSearchMatch(w.meaning)}</div>',
             "detailMeaning.innerHTML = this.renderPartOfSpeechLabel(word) + this.escapeHtml(word.meaning)",
             "cardBackMeaning.innerHTML = this.renderPartOfSpeechLabel(word) + this.escapeHtml(word.meaning)",
             '${this.renderPartOfSpeechLabel(w)}${this.escapeHtml(w.meaning)}',
@@ -3654,16 +3675,10 @@ class VocabAppTester:
         ))
         self.assert_true(editable_secondary_meaning, f"[{language_label}] 编辑弹窗-{title}支持回填、修改、清空与保存", f"编辑弹窗缺少 {input_id}，或 {field} 未接入回填/保存流程")
 
-        search_method_match = re.search(
-            r'getSearchFilteredWords\(\)\s*\{(.*?)\n\s*\}\s*\n\s*/\*',
-            content,
-            re.DOTALL,
-        )
-        search_method = search_method_match.group(1) if search_method_match else ''
-        searches_secondary_meaning = all(token in search_method for token in (
-            f'const match{field_pascal} = w.{field}',
-            f'w.{field}.toLowerCase().includes(q)',
-            f'matchMeaning || match{field_pascal}',
+        searches_secondary_meaning = all(token in content for token in (
+            f'this.normalizeMainSearchText(word.{field}).includes(q)',
+            f"return {{ rank: 2, field: '{field}', exampleIndex: -1 }};",
+            f'this.highlightSearchMatch(w.{field})',
         ))
         search_hint_mentions_secondary = f'placeholder="{profile["search_hint"]}"' in content
         self.assert_true(
@@ -4455,6 +4470,144 @@ class VocabAppTester:
                 bool(case_insensitive_search_result and all(case_insensitive_search_result.values())),
                 f"[{lang_name}] 浏览器搜索-单词读音释义及第二释义均忽略大小写",
                 f"主搜索仍因查询或候选字段大小写不同漏掉结果：{case_insensitive_search_result}",
+            )
+
+            ranked_highlighted_search_result = driver.execute_script("""
+                const secondaryField = arguments[0];
+                const app = window.app;
+                const searchInput = document.getElementById('searchInput');
+                const visibleIds = () => Array.from(document.querySelectorAll('#wordList .word-card')).map(card => card.dataset.id);
+                const makeWord = (id, overrides = {}) => ({
+                  id,
+                  word: '无关词条',
+                  reading: '[unrelated]',
+                  meaning: '无关释义',
+                  krMeaning: '无关第二释义',
+                  enMeaning: 'unrelated secondary',
+                  partOfSpeech: '名词',
+                  tags: [],
+                  mastered: false,
+                  rating: 0,
+                  createdAt: 100,
+                  examples: [{ example: '첫 번째 무관 원문', trans: '第一条无关译文' }],
+                  ...overrides,
+                });
+                const words = [
+                  makeWord('search_example_translation', {
+                    createdAt: 2,
+                    examples: [
+                      { example: '첫 번째 번역 카드', trans: '第一条翻译卡片' },
+                      { example: '두 번째 번역 카드', trans: '后续 NEEDLE 译文' },
+                    ],
+                  }),
+                  makeWord('search_word_newer', { word: 'needleNewer', createdAt: 20 }),
+                  makeWord('search_meaning', { meaning: '含有 NEEDLE 的中文释义', createdAt: 3 }),
+                  makeWord('search_example_source', {
+                    createdAt: 1,
+                    examples: [
+                      { example: '첫 번째 원문 카드', trans: '第一条原文卡片' },
+                      { example: '후속 needle 원문', trans: '后续原文译文' },
+                    ],
+                  }),
+                  makeWord('search_reading', { reading: '[NeEdLeRead]', createdAt: 4 }),
+                  makeWord('search_word_older', { word: 'NeedleOlder', createdAt: 10 }),
+                ];
+                if (secondaryField) {
+                  words.push(makeWord('search_secondary', {
+                    [secondaryField]: 'Secondary NEEDLE meaning',
+                    createdAt: 5,
+                  }));
+                }
+                const originalState = {
+                  words: app.words,
+                  currentFilter: app.currentFilter,
+                  subFilter: app.subFilter,
+                  searchQuery: app.searchQuery,
+                  searchMainFilterBeforeSearch: app.searchMainFilterBeforeSearch,
+                  searchPageBeforeSearch: app.searchPageBeforeSearch,
+                  selectedPartOfSpeech: new Set(app.selectedPartOfSpeech || []),
+                  selectedTags: new Set(app.selectedTags || []),
+                  currentPage: app.currentPage,
+                  pageSize: app.pageSize,
+                  ratingSort: app.ratingSort,
+                  inputValue: searchInput?.value || '',
+                };
+                try {
+                  app.words = words;
+                  app.subFilter = 'all';
+                  app.selectedPartOfSpeech = new Set();
+                  app.selectedTags = new Set();
+                  app.pageSize = 50;
+                  app.ratingSort = 'createdAsc';
+                  app.searchQuery = '';
+                  app.searchMainFilterBeforeSearch = null;
+                  app.searchPageBeforeSearch = null;
+                  app.setMainFilter('all');
+                  if (searchInput) searchInput.value = 'NeEdLe';
+                  app.onSearchInput('NeEdLe');
+
+                  const expectedIds = [
+                    'search_word_older',
+                    'search_word_newer',
+                    'search_reading',
+                    'search_meaning',
+                    ...(secondaryField ? ['search_secondary'] : []),
+                    'search_example_source',
+                    'search_example_translation',
+                  ];
+                  const ids = visibleIds();
+                  const priorityAndStableOrder = JSON.stringify(ids) === JSON.stringify(expectedIds);
+                  const wordHighlighted = Boolean(document.querySelector('[data-id="search_word_older"] .word-text mark.search-match-highlight'));
+                  const readingHighlighted = Boolean(document.querySelector('[data-id="search_reading"] .word-reading mark.search-match-highlight'));
+                  const meaningHighlighted = Boolean(document.querySelector('[data-id="search_meaning"] .word-meaning mark.search-match-highlight'));
+                  const sourceCard = document.querySelector('[data-id="search_example_source"]');
+                  const translationCard = document.querySelector('[data-id="search_example_translation"]');
+                  const matchingLaterExamplesPreviewed = sourceCard?.querySelector('.ex-preview-text')?.textContent.includes('후속 needle 원문')
+                    && translationCard?.querySelector('.ex-preview-trans')?.textContent.includes('后续 NEEDLE 译文')
+                    && Boolean(sourceCard.querySelector('.ex-preview-text mark.search-match-highlight'))
+                    && Boolean(translationCard.querySelector('.ex-preview-trans mark.search-match-highlight'));
+                  const allVisibleMatchesHighlighted = document.querySelectorAll('#wordList mark.search-match-highlight').length >= expectedIds.length;
+
+                  app.searchQuery = '<tag>';
+                  const safeHost = document.createElement('div');
+                  safeHost.innerHTML = app.highlightSearchMatch('prefix <tag> suffix');
+                  const safeEscapedHighlight = safeHost.querySelector('mark')?.textContent === '<tag>' && !safeHost.querySelector('tag');
+                  app.searchQuery = 'NeEdLe';
+                  app.clearSearch();
+                  const clearRemovesHighlight = document.querySelectorAll('#wordList mark.search-match-highlight').length === 0;
+                  return {
+                    priorityAndStableOrder,
+                    wordHighlighted,
+                    readingHighlighted,
+                    meaningHighlighted,
+                    matchingLaterExamplesPreviewed,
+                    allVisibleMatchesHighlighted,
+                    safeEscapedHighlight,
+                    clearRemovesHighlight,
+                  };
+                } finally {
+                  app.words = originalState.words;
+                  app.subFilter = originalState.subFilter;
+                  app.selectedPartOfSpeech = originalState.selectedPartOfSpeech;
+                  app.selectedTags = originalState.selectedTags;
+                  app.pageSize = originalState.pageSize;
+                  app.ratingSort = originalState.ratingSort;
+                  app.searchQuery = '';
+                  app.searchMainFilterBeforeSearch = null;
+                  app.searchPageBeforeSearch = null;
+                  if (searchInput) searchInput.value = originalState.inputValue;
+                  app.setMainFilter(originalState.currentFilter);
+                  app.searchQuery = originalState.searchQuery;
+                  app.searchMainFilterBeforeSearch = originalState.searchMainFilterBeforeSearch;
+                  app.searchPageBeforeSearch = originalState.searchPageBeforeSearch;
+                  app.currentPage = originalState.currentPage;
+                  app.renderWordList();
+                }
+            """, secondary_field or '')
+            self.assert_true(
+                bool(ranked_highlighted_search_result and all(ranked_highlighted_search_result.values())),
+                f"[{lang_name}] 浏览器搜索-字段优先级、同级稳定排序、后续例句预览与安全高亮",
+                f"主搜索排序、例句检索、命中高亮或清空恢复异常：{ranked_highlighted_search_result}",
             )
 
             search_page_restore_result = driver.execute_script("""

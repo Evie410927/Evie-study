@@ -708,7 +708,7 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         work_optional_ui_tokens = (
             "getWordDisplayText(word) {",
             "return value || '（空白词条）';",
-            '<span class="word-text">${this.escapeHtml(this.getWordDisplayText(w))}</span>',
+            '<span class="word-text">${this.highlightSearchMatch(this.getWordDisplayText(w))}</span>',
             "if (detailWord) detailWord.textContent = this.getWordDisplayText(word);",
             "setText('cardFrontWord', this.getWordDisplayText(word));",
             "if (!String(word?.word || '').trim()) return 'recognition';",
@@ -1203,9 +1203,6 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
     main_search_contract = contract.get("dataContracts", {}).get("mainSearch", {})
     expected_search_fields = main_search_contract.get(f"{language_code}Fields", [])
     required_main_search_excluded_fields = [
-        "examples",
-        "example",
-        "exampleTrans",
         "tags",
         "userNote",
         "pronunciationNote",
@@ -1215,24 +1212,46 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         main_search_contract.get("matching") != "trimmed-case-insensitive-substring"
         or main_search_contract.get("comparisonNormalization") != "query-and-candidate-fields-lowercased-before-includes"
         or main_search_contract.get("excludedAuxiliaryFields") != required_main_search_excluded_fields
+        or main_search_contract.get("exampleFields") != ["examples[].example", "examples[].trans", "example", "exampleTrans"]
+        or main_search_contract.get("priority") != ["word", "reading", "meaning-and-profile-secondary", "examples"]
+        or main_search_contract.get("withinPriorityOrder") != "preserve-active-created-or-rating-sort"
+        or main_search_contract.get("exampleScope") != "all-parsed-source-and-translation-pairs"
+        or main_search_contract.get("examplePreview") != "first-matching-pair-when-example-is-highest-match"
+        or main_search_contract.get("highlight") != "safe-escaped-mark-elements-in-visible-search-fields"
     ):
-        fail(errors, "质量契约：主搜索必须使用查询与候选字段同时转小写的字段白名单子串匹配")
-    search_method_match = re.search(
-        r"getSearchFilteredWords\(\)\s*\{(.*?)\n\s*toggleTagDropdown\(",
-        content,
-        re.DOTALL,
-    )
-    if not search_method_match:
-        fail(errors, f"{relative_path}: 无法定位主搜索字段实现")
-    else:
-        search_method = search_method_match.group(1)
-        if "const q = String(this.searchQuery || '').toLowerCase();" not in search_method:
-            fail(errors, f"{relative_path}: 主搜索查询未在比较前统一转为小写")
-        for field in expected_search_fields:
-            if f"w.{field}" not in search_method:
-                fail(errors, f"{relative_path}: 主搜索缺少契约字段 {field}")
-            if f"w.{field}.toLowerCase().includes(q)" not in search_method:
-                fail(errors, f"{relative_path}: 主搜索字段 {field} 未与小写查询执行同尺度比较")
+        fail(errors, "质量契约：主搜索匹配、字段优先级、例句预览或安全高亮契约不完整")
+    required_main_search_tokens = [
+        "normalizeMainSearchText(value) {",
+        "getMainSearchMatch(word, query = this.searchQuery) {",
+        "const q = this.normalizeMainSearchText(query).trim();",
+        "this.getParsedExamples(word).findIndex",
+        "this.normalizeMainSearchText(pair?.example).includes(q)",
+        "this.normalizeMainSearchText(pair?.trans).includes(q)",
+        "return exampleIndex >= 0 ? { rank: 3, field: 'example', exampleIndex } : null;",
+        "sortWordsBySearchPriority(items) {",
+        "|| left.index - right.index",
+        "filtered = this.sortWordsBySearchPriority(filtered);",
+        "highlightSearchMatch(value) {",
+        "this.escapeHtml(text.slice(matchIndex, matchIndex + query.length))",
+        '<mark class="search-match-highlight">',
+        "searchMatch?.rank === 3",
+        "parsedExamples[searchMatch.exampleIndex]",
+        "this.highlightSearchMatch(firstEx.example)",
+        "this.highlightSearchMatch(firstEx.trans)",
+    ]
+    for token in required_main_search_tokens:
+        if token not in content:
+            fail(errors, f"{relative_path}: 主搜索优先级、例句检索或安全高亮实现不完整：缺少 {token}")
+    for rank, field in enumerate(expected_search_fields[:3]):
+        if f"this.normalizeMainSearchText(word.{field}).includes(q)" not in content:
+            fail(errors, f"{relative_path}: 主搜索字段 {field} 未与小写查询执行同尺度比较")
+        if f"return {{ rank: {rank}, field: '{field}', exampleIndex: -1 }};" not in content:
+            fail(errors, f"{relative_path}: 主搜索字段 {field} 优先级不符合契约")
+    for field in expected_search_fields[3:]:
+        if f"this.normalizeMainSearchText(word.{field}).includes(q)" not in content:
+            fail(errors, f"{relative_path}: 主搜索缺少 profile 第二释义字段 {field}")
+        if f"return {{ rank: 2, field: '{field}', exampleIndex: -1 }};" not in content:
+            fail(errors, f"{relative_path}: profile 第二释义 {field} 未归入释义优先级")
 
     similar_search_contract = contract.get("dataContracts", {}).get("similarWordSearch", {})
     expected_similar_fields = similar_search_contract.get(f"{language_code}Fields", [])

@@ -1396,6 +1396,14 @@ body::-webkit-scrollbar,
   font-weight: 500;
 }
 
+.search-match-highlight {
+  background: #facc15;
+  color: #1e293b;
+  border-radius: 3px;
+  padding: 0 1px;
+  box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.2);
+}
+
 .word-text,
 .detail-word {
   min-width: 0;
@@ -11857,6 +11865,50 @@ class WorkVocabApp {
     return guardedPersistence;
   }
 
+  normalizeMainSearchText(value) {
+    return String(value ?? '').toLowerCase();
+  }
+
+  getMainSearchMatch(word, query = this.searchQuery) {
+    const q = this.normalizeMainSearchText(query).trim();
+    if (!word || !q) return null;
+    if (this.normalizeMainSearchText(word.word).includes(q)) return { rank: 0, field: 'word', exampleIndex: -1 };
+    if (this.normalizeMainSearchText(word.reading).includes(q)) return { rank: 1, field: 'reading', exampleIndex: -1 };
+    if (this.normalizeMainSearchText(word.meaning).includes(q)) return { rank: 2, field: 'meaning', exampleIndex: -1 };
+    if (this.normalizeMainSearchText(word.enMeaning).includes(q)) return { rank: 2, field: 'enMeaning', exampleIndex: -1 };
+    const exampleIndex = this.getParsedExamples(word).findIndex(pair =>
+      this.normalizeMainSearchText(pair?.example).includes(q)
+      || this.normalizeMainSearchText(pair?.trans).includes(q)
+    );
+    return exampleIndex >= 0 ? { rank: 3, field: 'example', exampleIndex } : null;
+  }
+
+  sortWordsBySearchPriority(items) {
+    if (!this.searchQuery) return items;
+    return items.map((word, index) => ({ word, index, match: this.getMainSearchMatch(word) }))
+      .sort((left, right) => (left.match?.rank ?? 99) - (right.match?.rank ?? 99) || left.index - right.index)
+      .map(item => item.word);
+  }
+
+  highlightSearchMatch(value) {
+    const text = String(value ?? '');
+    const query = String(this.searchQuery || '').trim();
+    const q = query.toLowerCase();
+    if (!text || !q) return this.escapeHtml(text);
+    const normalizedText = text.toLowerCase();
+    const fragments = [];
+    let cursor = 0;
+    let matchIndex = normalizedText.indexOf(q, cursor);
+    while (matchIndex >= 0) {
+      fragments.push(this.escapeHtml(text.slice(cursor, matchIndex)));
+      fragments.push(`<mark class="search-match-highlight">${this.escapeHtml(text.slice(matchIndex, matchIndex + query.length))}</mark>`);
+      cursor = matchIndex + query.length;
+      matchIndex = normalizedText.indexOf(q, cursor);
+    }
+    fragments.push(this.escapeHtml(text.slice(cursor)));
+    return fragments.join('');
+  }
+
   getSearchFilteredWords() {
     this.reconcilePartOfSpeechFilters();
     return this.words.filter(w => {
@@ -11877,15 +11929,9 @@ class WorkVocabApp {
         if (!matchesAnyTag) return false;
       }
 
-      // Keyword search query (仅匹配单词/表达、发音/发音、中文释义及英文释义，隔离例句与标签)
+      // Keyword search query (按词条、读音、释义、例句优先级匹配，隔离标签与说明)
       if (this.searchQuery) {
-        const q = String(this.searchQuery || '').toLowerCase();
-        const matchWord = w.word && w.word.toLowerCase().includes(q);
-        const matchReading = w.reading && w.reading.toLowerCase().includes(q);
-        const matchMeaning = w.meaning && w.meaning.toLowerCase().includes(q);
-        const matchEnMeaning = w.enMeaning && w.enMeaning.toLowerCase().includes(q);
-
-        return matchWord || matchReading || matchMeaning || matchEnMeaning;
+        return Boolean(this.getMainSearchMatch(w));
       }
       return true;
     });
@@ -12440,6 +12486,7 @@ class WorkVocabApp {
     } else {
       filtered = this.sortWordsByRating(filtered, this.ratingSort);
     }
+    filtered = this.sortWordsBySearchPriority(filtered);
 
     const totalItems = filtered.length;
     const totalPages = Math.ceil(totalItems / this.pageSize) || 1;
@@ -12461,26 +12508,16 @@ class WorkVocabApp {
     }
 
     listContainer.innerHTML = paged.map(w => {
-      let firstEx = null;
-      if (w.examples && w.examples.length > 0) {
-        const e = w.examples[0];
-        firstEx = {
-          example: e.kr || e.example || '',
-          trans: e.cn || e.trans || e.translation || e.exampleTrans || ''
-        };
-      } else if (w.example) {
-        const exLines = w.example.split('\n');
-        const trLines = w.exampleTrans ? w.exampleTrans.split('\n') : [];
-        firstEx = {
-          example: exLines[0] || '',
-          trans: trLines[0] || ''
-        };
-      }
+      const parsedExamples = this.getParsedExamples(w);
+      const searchMatch = this.getMainSearchMatch(w);
+      const firstEx = searchMatch?.rank === 3 && searchMatch.exampleIndex >= 0
+        ? parsedExamples[searchMatch.exampleIndex]
+        : parsedExamples[0];
 
       const exampleHtml = firstEx && (firstEx.example || firstEx.trans) ? `
         <div class="word-example-preview">
-          ${firstEx.example ? `<div class="ex-preview-text">${this.escapeHtml(firstEx.example)}</div>` : ''}
-          ${firstEx.trans ? `<div class="ex-preview-trans">${this.escapeHtml(firstEx.trans)}</div>` : ''}
+          ${firstEx.example ? `<div class="ex-preview-text">${this.highlightSearchMatch(firstEx.example)}</div>` : ''}
+          ${firstEx.trans ? `<div class="ex-preview-trans">${this.highlightSearchMatch(firstEx.trans)}</div>` : ''}
         </div>
       ` : '';
 
@@ -12488,9 +12525,9 @@ class WorkVocabApp {
         <div class="word-card" data-id="${w.id}" onclick="(window.app||window.vocabApp).showDetailModal('${w.id}')" style="cursor:pointer;" title="点击查看详情与全量例句">
           <div class="word-header">
             <div class="word-title-group">
-              <span class="word-text">${this.escapeHtml(this.getWordDisplayText(w))}</span>
+              <span class="word-text">${this.highlightSearchMatch(this.getWordDisplayText(w))}</span>
               <button type="button" class="word-copy-btn" data-copy-word-id="${this.escapeHtml(String(w.id))}" aria-label="复制词条" title="复制词条" onpointerdown="event.stopPropagation()" onclick="(window.app||window.vocabApp).copyWordText(event, this.dataset.copyWordId, this)">⧉</button>
-              ${w.enMeaning ? `<span class="en-meaning-badge">${this.escapeHtml(w.enMeaning)}</span>` : ''}
+              ${w.enMeaning ? `<span class="en-meaning-badge">${this.highlightSearchMatch(w.enMeaning)}</span>` : ''}
             </div>
             <div class="word-header-actions">
               <button type="button" class="similar-word-status-btn word-card-status-btn ${w.mastered ? 'status-mastered' : 'status-learning'}" data-mastered-word-id="${this.escapeHtml(String(w.id))}" aria-pressed="${w.mastered ? 'true' : 'false'}" onclick="event.stopPropagation(); (window.app||window.vocabApp).toggleMastered('${w.id}')" title="${w.mastered ? '点击切换为学习中' : '点击切换为已掌握'}">${w.mastered ? '✅ 已掌握' : '🔄 学习中'}</button>
@@ -12499,11 +12536,11 @@ class WorkVocabApp {
           </div>
 
           <div class="word-pronunciation-row">
-            ${w.reading ? `<span class="word-reading">${this.escapeHtml(w.reading)}</span>` : ''}
+            ${w.reading ? `<span class="word-reading">${this.highlightSearchMatch(w.reading)}</span>` : ''}
             ${this.renderPronunciationNoteControlsHtml(w, 'list')}
           </div>
 
-          <div class="word-meaning">${this.renderPartOfSpeechLabel(w)}${this.escapeHtml(w.meaning)}</div>
+          <div class="word-meaning">${this.renderPartOfSpeechLabel(w)}${this.highlightSearchMatch(w.meaning)}</div>
 
           ${this.renderUserNoteHtml(w, 'list')}
 

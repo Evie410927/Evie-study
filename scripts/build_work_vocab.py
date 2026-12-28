@@ -516,14 +516,14 @@ def apply_work_optional_field_contract(source: str) -> str:
         source,
         """      const exampleHtml = firstEx && firstEx.example ? `
         <div class="word-example-preview">
-          <div class="ex-preview-text">${this.escapeHtml(firstEx.example)}</div>
-          ${firstEx.trans ? `<div class="ex-preview-trans">${this.escapeHtml(firstEx.trans)}</div>` : ''}
+          <div class="ex-preview-text">${this.highlightSearchMatch(firstEx.example)}</div>
+          ${firstEx.trans ? `<div class="ex-preview-trans">${this.highlightSearchMatch(firstEx.trans)}</div>` : ''}
         </div>
       ` : '';""",
         """      const exampleHtml = firstEx && (firstEx.example || firstEx.trans) ? `
         <div class="word-example-preview">
-          ${firstEx.example ? `<div class="ex-preview-text">${this.escapeHtml(firstEx.example)}</div>` : ''}
-          ${firstEx.trans ? `<div class="ex-preview-trans">${this.escapeHtml(firstEx.trans)}</div>` : ''}
+          ${firstEx.example ? `<div class="ex-preview-text">${this.highlightSearchMatch(firstEx.example)}</div>` : ''}
+          ${firstEx.trans ? `<div class="ex-preview-trans">${this.highlightSearchMatch(firstEx.trans)}</div>` : ''}
         </div>
       ` : '';""",
     )
@@ -560,8 +560,8 @@ def apply_work_optional_field_contract(source: str) -> str:
             '<span class="similar-word-text" style="font-size:15px; font-weight:700; color:var(--text-primary);">${this.escapeHtml(this.getWordDisplayText(w))}</span>',
         ),
         (
-            '<span class="word-text">${this.escapeHtml(w.word)}</span>',
-            '<span class="word-text">${this.escapeHtml(this.getWordDisplayText(w))}</span>',
+            '<span class="word-text">${this.highlightSearchMatch(w.word)}</span>',
+            '<span class="word-text">${this.highlightSearchMatch(this.getWordDisplayText(w))}</span>',
         ),
         (
             "    document.getElementById('detailWord').textContent = word.word;",
@@ -932,7 +932,6 @@ def main() -> None:
     field_replacements = (
         ("inputKrMeaning", "inputEnMeaning"),
         ("excelExportKrMeaningOption", "excelExportEnMeaningOption"),
-        ("matchKrMeaning", "matchEnMeaning"),
         ("krMeaningInput", "enMeaningInput"),
         ("krMeaningOption", "enMeaningOption"),
         ("krMeaning", "enMeaning"),
