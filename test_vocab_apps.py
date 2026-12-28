@@ -715,6 +715,16 @@ class VocabAppTester:
         precise_search_scope = ('matchWord' in content and 'matchMeaning' in content) and not ('matchExample' in content or 'matchExampleTrans' in content or 'matchExamplesArray' in content)
         self.assert_true(precise_search_scope, f"[{lang_name}] 搜索-核心字段精确匹配(单词/读音/释义，隔离例句与标签)", "searchQuery 过滤中混入了例句或标签等非核心字段的匹配")
 
+        expected_main_search_fields = ['word', 'reading', 'meaning'] + ([secondary_field] if secondary_field else [])
+        case_insensitive_main_search = "const q = String(this.searchQuery || '').toLowerCase();" in content and all(
+            f"w.{field}.toLowerCase().includes(q)" in content for field in expected_main_search_fields
+        )
+        self.assert_true(
+            case_insensitive_main_search,
+            f"[{lang_name}] 搜索-查询与全部 profile 字段统一转小写且不区分大小写",
+            "主搜索只转换了候选字段或遗漏 profile 第二释义，大小写不同会漏掉结果",
+        )
+
         composition_end_binding = 'compositionend' in content
         self.assert_true(composition_end_binding, f"[{lang_name}] 搜索-中文/日文输入法组字结束事件绑定", "searchInput 缺少 compositionend 事件绑定，可能导致拼音输入法过程中过滤滞后")
 
@@ -4350,6 +4360,101 @@ class VocabAppTester:
                 bool(search_all_status_result and all(search_all_status_result.values())),
                 f"[{lang_name}] 浏览器搜索-首次覆盖全部、清空恢复来源且手动 Label 优先",
                 f"搜索首次切换、来源恢复、持续输入、次级筛选或手动 Label 优先逻辑异常：{search_all_status_result}",
+            )
+
+            case_insensitive_search_result = driver.execute_script("""
+                const app = window.app;
+                const searchInput = document.getElementById('searchInput');
+                const visibleIds = () => Array.from(document.querySelectorAll('#wordList .word-card')).map(card => card.dataset.id);
+                const originalState = {
+                  words: app.words,
+                  currentFilter: app.currentFilter,
+                  subFilter: app.subFilter,
+                  searchQuery: app.searchQuery,
+                  searchMainFilterBeforeSearch: app.searchMainFilterBeforeSearch,
+                  searchPageBeforeSearch: app.searchPageBeforeSearch,
+                  selectedPartOfSpeech: new Set(app.selectedPartOfSpeech || []),
+                  selectedTags: new Set(app.selectedTags || []),
+                  currentPage: app.currentPage,
+                  pageSize: app.pageSize,
+                  inputValue: searchInput?.value || '',
+                };
+                const target = {
+                  id: 'case_insensitive_target',
+                  word: 'affinity',
+                  reading: '[MiXeDRead]',
+                  meaning: 'CaseSensitiveMeaning',
+                  krMeaning: 'SecondaryAffinity',
+                  enMeaning: 'SecondaryAffinity',
+                  partOfSpeech: '名词',
+                  tags: [],
+                  mastered: false,
+                  rating: 0,
+                  examples: [],
+                };
+                const decoy = {
+                  id: 'case_insensitive_decoy',
+                  word: 'unrelated',
+                  reading: '[other]',
+                  meaning: '无关结果',
+                  krMeaning: '无关第二释义',
+                  enMeaning: 'unrelated secondary',
+                  partOfSpeech: '名词',
+                  tags: [],
+                  mastered: false,
+                  rating: 0,
+                  examples: [],
+                };
+                const runQuery = query => {
+                  if (searchInput) searchInput.value = query;
+                  app.onSearchInput(query);
+                  const ids = visibleIds();
+                  return ids.length === 1 && ids[0] === target.id;
+                };
+                try {
+                  app.words = [target, decoy];
+                  app.subFilter = 'all';
+                  app.selectedPartOfSpeech = new Set();
+                  app.selectedTags = new Set();
+                  app.pageSize = 50;
+                  app.searchQuery = '';
+                  app.searchMainFilterBeforeSearch = null;
+                  app.searchPageBeforeSearch = null;
+                  app.setMainFilter('all');
+                  const uppercaseQueryMatchesLowercaseWord = runQuery('Affinity');
+                  const lowercaseQueryMatchesMixedReading = runQuery('mixedread');
+                  const uppercaseQueryMatchesMixedMeaning = runQuery('CASESENSITIVEMEANING');
+                  const appClass = app.constructor?.name || '';
+                  const hasSecondarySearch = appClass !== 'KrVocabApp';
+                  const secondaryProfileFieldMatches = !hasSecondarySearch || runQuery('SECONDARYAFFINITY');
+                  return {
+                    uppercaseQueryMatchesLowercaseWord,
+                    lowercaseQueryMatchesMixedReading,
+                    uppercaseQueryMatchesMixedMeaning,
+                    secondaryProfileFieldMatches,
+                  };
+                } finally {
+                  app.words = originalState.words;
+                  app.subFilter = originalState.subFilter;
+                  app.selectedPartOfSpeech = originalState.selectedPartOfSpeech;
+                  app.selectedTags = originalState.selectedTags;
+                  app.pageSize = originalState.pageSize;
+                  app.searchQuery = '';
+                  app.searchMainFilterBeforeSearch = null;
+                  app.searchPageBeforeSearch = null;
+                  if (searchInput) searchInput.value = originalState.inputValue;
+                  app.setMainFilter(originalState.currentFilter);
+                  app.searchQuery = originalState.searchQuery;
+                  app.searchMainFilterBeforeSearch = originalState.searchMainFilterBeforeSearch;
+                  app.searchPageBeforeSearch = originalState.searchPageBeforeSearch;
+                  app.currentPage = originalState.currentPage;
+                  app.renderWordList();
+                }
+            """)
+            self.assert_true(
+                bool(case_insensitive_search_result and all(case_insensitive_search_result.values())),
+                f"[{lang_name}] 浏览器搜索-单词读音释义及第二释义均忽略大小写",
+                f"主搜索仍因查询或候选字段大小写不同漏掉结果：{case_insensitive_search_result}",
             )
 
             search_page_restore_result = driver.execute_script("""

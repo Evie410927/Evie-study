@@ -15337,7 +15337,7 @@ class JpVocabApp {
 
       // Keyword search query (仅匹配单词/表达、假名/发音、中文释义及韩文释义，隔离例句与标签)
       if (this.searchQuery) {
-        const q = this.searchQuery;
+        const q = String(this.searchQuery || '').toLowerCase();
         const matchWord = w.word && w.word.toLowerCase().includes(q);
         const matchReading = w.reading && w.reading.toLowerCase().includes(q);
         const matchMeaning = w.meaning && w.meaning.toLowerCase().includes(q);

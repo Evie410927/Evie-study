@@ -1200,7 +1200,23 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
                 if forbidden_token in content:
                     fail(errors, f"{relative_path}: WORK 必须只使用 enMeaning，仍残留 {forbidden_token}")
 
-    expected_search_fields = contract.get("dataContracts", {}).get("mainSearch", {}).get(f"{language_code}Fields", [])
+    main_search_contract = contract.get("dataContracts", {}).get("mainSearch", {})
+    expected_search_fields = main_search_contract.get(f"{language_code}Fields", [])
+    required_main_search_excluded_fields = [
+        "examples",
+        "example",
+        "exampleTrans",
+        "tags",
+        "userNote",
+        "pronunciationNote",
+        "partOfSpeech",
+    ]
+    if (
+        main_search_contract.get("matching") != "trimmed-case-insensitive-substring"
+        or main_search_contract.get("comparisonNormalization") != "query-and-candidate-fields-lowercased-before-includes"
+        or main_search_contract.get("excludedAuxiliaryFields") != required_main_search_excluded_fields
+    ):
+        fail(errors, "质量契约：主搜索必须使用查询与候选字段同时转小写的字段白名单子串匹配")
     search_method_match = re.search(
         r"getSearchFilteredWords\(\)\s*\{(.*?)\n\s*toggleTagDropdown\(",
         content,
@@ -1210,9 +1226,13 @@ def validate_app(errors: list[str], relative_path: str, contract: dict[str, obje
         fail(errors, f"{relative_path}: 无法定位主搜索字段实现")
     else:
         search_method = search_method_match.group(1)
+        if "const q = String(this.searchQuery || '').toLowerCase();" not in search_method:
+            fail(errors, f"{relative_path}: 主搜索查询未在比较前统一转为小写")
         for field in expected_search_fields:
             if f"w.{field}" not in search_method:
                 fail(errors, f"{relative_path}: 主搜索缺少契约字段 {field}")
+            if f"w.{field}.toLowerCase().includes(q)" not in search_method:
+                fail(errors, f"{relative_path}: 主搜索字段 {field} 未与小写查询执行同尺度比较")
 
     similar_search_contract = contract.get("dataContracts", {}).get("similarWordSearch", {})
     expected_similar_fields = similar_search_contract.get(f"{language_code}Fields", [])
