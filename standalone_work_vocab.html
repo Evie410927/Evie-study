@@ -2208,6 +2208,21 @@ body::-webkit-scrollbar,
   color: var(--text-muted);
   font-size: 12px;
 }
+.similar-word-create-btn {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px dashed var(--accent-primary);
+  border-radius: 8px;
+  background: rgba(99,102,241,.12);
+  color: var(--accent-primary);
+  cursor: pointer;
+  font-weight: 650;
+  text-align: left;
+}
+.similar-word-create-btn:hover,
+.similar-word-create-btn:focus-visible { background: rgba(99,102,241,.22); }
 .similar-word-empty {
   padding: 8px 2px;
   color: var(--text-muted);
@@ -11376,6 +11391,42 @@ class WorkVocabApp {
       </button>
     `;
     }).join('') : '<div class="similar-word-search-hint">当前词库中没有匹配的单词</div>';
+    if (!matches.length) {
+      const createButton = document.createElement('button');
+      createButton.type = 'button';
+      createButton.className = 'similar-word-create-btn';
+      createButton.textContent = `＋ 新建“${String(query)}”`;
+      createButton.title = '以此搜索词新建单词';
+      createButton.setAttribute('aria-label', `新建单词 ${String(query)}`);
+      createButton.dataset.newWordQuery = String(query);
+      createButton.addEventListener('click', (event) => {
+        event.stopPropagation();
+        this.openWordModalFromSimilarSearch(createButton);
+      });
+      results.appendChild(createButton);
+    }
+  }
+
+  openWordModalFromSimilarSearch(trigger) {
+    const query = String(trigger?.dataset?.newWordQuery || '').trim();
+    if (!query) return;
+    const detailModal = document.getElementById('detailModal');
+    if (detailModal?.classList.contains('active') && this.currentDetailWordId) {
+      const detailScrollContent = detailModal.querySelector('.detail-scroll-content');
+      this.wordModalReturnContext = {
+        wordId: this.currentDetailWordId,
+        scrollTop: detailScrollContent ? detailScrollContent.scrollTop : 0,
+        history: Array.isArray(this.detailModalHistory) ? [...this.detailModalHistory] : []
+      };
+      detailModal.classList.remove('active');
+    }
+    this.openWordModal();
+    const input = document.getElementById('inputWord');
+    if (input) {
+      input.value = query;
+      input.focus();
+      if (typeof input.setSelectionRange === 'function') input.setSelectionRange(0, input.value.length);
+    }
   }
 
   restoreSimilarWordResultsScroll(results, scrollTop = 0) {
