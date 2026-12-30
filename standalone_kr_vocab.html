@@ -28071,6 +28071,22 @@ class KrVocabApp {
           <p style="color: var(--text-secondary, #94a3b8);">请尝试更换搜索关键字或清除“易忘”筛选条件</p>
         </div>
       `;
+      const newWordQuery = String(document.getElementById('searchInput')?.value || this.searchQuery || '').trim();
+      if (newWordQuery) {
+        const createButton = document.createElement('button');
+        createButton.type = 'button';
+        createButton.className = 'similar-word-create-btn';
+        createButton.textContent = `＋ 新建“${newWordQuery}”`;
+        createButton.title = '以此搜索词新建单词';
+        createButton.setAttribute('aria-label', `新建单词 ${newWordQuery}`);
+        createButton.dataset.newWordQuery = newWordQuery;
+        createButton.addEventListener('click', (event) => {
+          event.stopPropagation();
+          this.openWordModalFromSimilarSearch(createButton);
+        });
+        const emptyState = listContainer.querySelector('.empty-state');
+        if (emptyState) emptyState.appendChild(createButton);
+      }
       this.updateListNavigationVisibility(false);
       return;
     }
